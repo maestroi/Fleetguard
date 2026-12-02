@@ -1,0 +1,12 @@
+{% set library = lookup('file', fleetguard_exposure_library) | from_json %}
+{% set params = {} %}
+{% for name, value in (library.port_parameters | combine(fleetguard_exposure_port_parameters)).items() %}
+{%   set range = value if value is mapping else {'from': value} %}
+{%   set _ = params.update({name: {'from': range['from'] | int, 'to': (range['to'] | default(range['from'])) | int}}) %}
+{% endfor %}
+{{ library | combine({
+     'node_id': fleetguard_exposure_node_id,
+     'role': fleetguard_exposure_role,
+     'group': fleetguard_exposure_group,
+     'assigned': [fleetguard_exposure_role],
+     'port_parameters': params}) | to_nice_json }}

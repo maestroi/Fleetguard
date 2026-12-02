@@ -1,0 +1,1080 @@
+{
+  "schema": 1,
+  "node_id": "example-eth-a",
+  "role": "ethereum-node",
+  "group": "ethereum",
+  "assigned": [
+    "ethereum-node"
+  ],
+  "profiles": [
+    {
+      "name": "baseline-linux",
+      "entries": [
+        {
+          "id": "public-ssh-forbidden",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 22,
+            "to": 22
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "https-proxy",
+      "entries": [
+        {
+          "id": "https",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 443,
+            "to": 443
+          },
+          "source": "public",
+          "intent": "required"
+        },
+        {
+          "id": "http-redirect",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 80,
+            "to": 80
+          },
+          "source": "public",
+          "intent": "permitted"
+        }
+      ]
+    },
+    {
+      "name": "solana-validator",
+      "role": "solana-validator",
+      "extends": [
+        "baseline-linux"
+      ],
+      "entries": [
+        {
+          "id": "configured-p2p-range",
+          "direction": "ingress",
+          "transport": "udp",
+          "port_parameter": "solana_dynamic_ports",
+          "source": "public",
+          "intent": "required"
+        },
+        {
+          "id": "public-rpc-forbidden",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8899,
+            "to": 8899
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "rpc-ws-forbidden",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8900,
+            "to": 8900
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "solana-rpc",
+      "role": "solana-rpc",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "rpc-metrics",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 9100,
+            "to": 9100
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "rpc-http",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8899,
+            "to": 8899
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "rpc-ws",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8900,
+            "to": 8900
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "sui-validator",
+      "role": "sui-validator",
+      "extends": [
+        "baseline-linux"
+      ],
+      "entries": [
+        {
+          "id": "p2p",
+          "direction": "ingress",
+          "transport": "udp",
+          "port_parameter": "sui_p2p_ports",
+          "source": "public",
+          "intent": "required"
+        },
+        {
+          "id": "admin",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 1337,
+            "to": 1337
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "metrics",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 9184,
+            "to": 9184
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "sui-fullnode",
+      "role": "sui-fullnode",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "state-sync",
+          "direction": "ingress",
+          "transport": "udp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "sui-fullnode.state-sync"
+        },
+        {
+          "id": "metrics",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 9184,
+            "to": 9184
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "admin",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 1337,
+            "to": 1337
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "json-rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 9000,
+            "to": 9000
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "ethereum-node",
+      "role": "ethereum-node",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "el-p2p-tcp",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "ethereum-node.el-p2p"
+        },
+        {
+          "id": "el-p2p-udp",
+          "direction": "ingress",
+          "transport": "udp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "ethereum-node.el-p2p"
+        },
+        {
+          "id": "cl-p2p-tcp",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "ethereum-node.cl-p2p"
+        },
+        {
+          "id": "cl-p2p-udp",
+          "direction": "ingress",
+          "transport": "udp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "ethereum-node.cl-p2p"
+        },
+        {
+          "id": "cl-quic",
+          "direction": "ingress",
+          "transport": "udp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "ethereum-node.cl-quic"
+        },
+        {
+          "id": "el-rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8545,
+            "to": 8545
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "el-ws",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8546,
+            "to": 8546
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "engine-api",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8551,
+            "to": 8551
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "beacon-api",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 5052,
+            "to": 5052
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "el-metrics",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 6060,
+            "to": 6060
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "aptos-validator",
+      "role": "aptos-validator",
+      "extends": [
+        "baseline-linux"
+      ],
+      "entries": [
+        {
+          "id": "validator-network",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "aptos-validator.validator-network"
+        },
+        {
+          "id": "vfn-network",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 6181,
+            "to": 6181
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "rest-api",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8080,
+            "to": 8080
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "metrics",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 9101,
+            "to": 9101
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "aptos-fullnode",
+      "role": "aptos-fullnode",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "public-network",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "aptos-fullnode.public-network"
+        },
+        {
+          "id": "rest-api",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8080,
+            "to": 8080
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "metrics",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 9101,
+            "to": 9101
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "cosmos-node",
+      "role": "cosmos-node",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "p2p",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "cosmos-node.p2p"
+        },
+        {
+          "id": "rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 26657,
+            "to": 26657
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "abci",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 26658,
+            "to": 26658
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "rest",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 1317,
+            "to": 1317
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "grpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 9090,
+            "to": 9090
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "metrics",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 26660,
+            "to": 26660
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "celestia-bridge",
+      "role": "celestia-bridge",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "p2p-tcp",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "celestia-bridge.p2p"
+        },
+        {
+          "id": "p2p-udp",
+          "direction": "ingress",
+          "transport": "udp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "celestia-bridge.p2p"
+        },
+        {
+          "id": "node-rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 26658,
+            "to": 26658
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "polkadot-node",
+      "role": "polkadot-node",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "p2p",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "polkadot-node.p2p"
+        },
+        {
+          "id": "rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 9944,
+            "to": 9944
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "metrics",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 9615,
+            "to": 9615
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "avalanche-node",
+      "role": "avalanche-node",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "staking",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "avalanche-node.staking"
+        },
+        {
+          "id": "http-api",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 9650,
+            "to": 9650
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "near-node",
+      "role": "near-node",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "p2p",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "near-node.p2p"
+        },
+        {
+          "id": "rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 3030,
+            "to": 3030
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "bitcoin-node",
+      "role": "bitcoin-node",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "p2p",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "bitcoin-node.p2p"
+        },
+        {
+          "id": "rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8332,
+            "to": 8332
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "zmq-block",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 28332,
+            "to": 28332
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "zmq-tx",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 28333,
+            "to": 28333
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "polygon-node",
+      "role": "polygon-node",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "bor-p2p-tcp",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "polygon-node.bor-p2p"
+        },
+        {
+          "id": "bor-p2p-udp",
+          "direction": "ingress",
+          "transport": "udp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "polygon-node.bor-p2p"
+        },
+        {
+          "id": "heimdall-p2p",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "polygon-node.heimdall-p2p"
+        },
+        {
+          "id": "bor-rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8545,
+            "to": 8545
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "heimdall-rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 26657,
+            "to": 26657
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "heimdall-rest",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 1317,
+            "to": 1317
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "op-stack-node",
+      "role": "op-stack-node",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "el-p2p-tcp",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "op-stack-node.el-p2p"
+        },
+        {
+          "id": "el-p2p-udp",
+          "direction": "ingress",
+          "transport": "udp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "op-stack-node.el-p2p"
+        },
+        {
+          "id": "op-node-p2p-tcp",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "op-stack-node.op-node-p2p"
+        },
+        {
+          "id": "op-node-p2p-udp",
+          "direction": "ingress",
+          "transport": "udp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "op-stack-node.op-node-p2p"
+        },
+        {
+          "id": "el-rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8545,
+            "to": 8545
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "engine-api",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8551,
+            "to": 8551
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "op-node-rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 9545,
+            "to": 9545
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "arbitrum-nitro",
+      "role": "arbitrum-nitro",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8547,
+            "to": 8547
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "ws",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8548,
+            "to": 8548
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "cardano-relay",
+      "role": "cardano-relay",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "p2p",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "cardano-relay.p2p"
+        },
+        {
+          "id": "metrics",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 12798,
+            "to": 12798
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "tezos-node",
+      "role": "tezos-node",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "p2p",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "tezos-node.p2p"
+        },
+        {
+          "id": "rpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8732,
+            "to": 8732
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "algorand-relay",
+      "role": "algorand-relay",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "p2p",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "algorand-relay.p2p"
+        },
+        {
+          "id": "algod-api",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8080,
+            "to": 8080
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "tron-node",
+      "role": "tron-node",
+      "extends": [
+        "baseline-linux",
+        "https-proxy"
+      ],
+      "entries": [
+        {
+          "id": "p2p-tcp",
+          "direction": "ingress",
+          "transport": "tcp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "tron-node.p2p"
+        },
+        {
+          "id": "p2p-udp",
+          "direction": "ingress",
+          "transport": "udp",
+          "source": "public",
+          "intent": "required",
+          "port_parameter": "tron-node.p2p"
+        },
+        {
+          "id": "http-api",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 8090,
+            "to": 8090
+          },
+          "source": "public",
+          "intent": "forbidden"
+        },
+        {
+          "id": "grpc",
+          "direction": "ingress",
+          "transport": "tcp",
+          "ports": {
+            "from": 50051,
+            "to": 50051
+          },
+          "source": "public",
+          "intent": "forbidden"
+        }
+      ]
+    }
+  ],
+  "flags": {},
+  "port_parameters": {
+    "algorand-relay.p2p": {
+      "from": 4160,
+      "to": 4160
+    },
+    "aptos-fullnode.public-network": {
+      "from": 6182,
+      "to": 6182
+    },
+    "aptos-validator.validator-network": {
+      "from": 6180,
+      "to": 6180
+    },
+    "avalanche-node.staking": {
+      "from": 9651,
+      "to": 9651
+    },
+    "bitcoin-node.p2p": {
+      "from": 8333,
+      "to": 8333
+    },
+    "cardano-relay.p2p": {
+      "from": 3001,
+      "to": 3001
+    },
+    "celestia-bridge.p2p": {
+      "from": 2121,
+      "to": 2121
+    },
+    "cosmos-node.p2p": {
+      "from": 26656,
+      "to": 26656
+    },
+    "ethereum-node.cl-p2p": {
+      "from": 9000,
+      "to": 9000
+    },
+    "ethereum-node.cl-quic": {
+      "from": 9001,
+      "to": 9001
+    },
+    "ethereum-node.el-p2p": {
+      "from": 30303,
+      "to": 30303
+    },
+    "near-node.p2p": {
+      "from": 24567,
+      "to": 24567
+    },
+    "op-stack-node.el-p2p": {
+      "from": 30303,
+      "to": 30303
+    },
+    "op-stack-node.op-node-p2p": {
+      "from": 9222,
+      "to": 9222
+    },
+    "polkadot-node.p2p": {
+      "from": 30333,
+      "to": 30333
+    },
+    "polygon-node.bor-p2p": {
+      "from": 30303,
+      "to": 30303
+    },
+    "polygon-node.heimdall-p2p": {
+      "from": 26656,
+      "to": 26656
+    },
+    "solana_dynamic_ports": {
+      "from": 8000,
+      "to": 8020
+    },
+    "sui-fullnode.state-sync": {
+      "from": 8084,
+      "to": 8084
+    },
+    "sui_p2p_ports": {
+      "from": 8084,
+      "to": 8084
+    },
+    "tezos-node.p2p": {
+      "from": 9732,
+      "to": 9732
+    },
+    "tron-node.p2p": {
+      "from": 18888,
+      "to": 18888
+    }
+  }
+}

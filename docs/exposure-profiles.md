@@ -31,6 +31,38 @@ go run ./cmd/fleetguardctl audit-exposure \\
 
 `-watch` listens for common firewalld D-Bus reload, zone, port, rule and service change signals and debounces for 750ms. A read-only socket and firewalld scan also runs every 5 seconds by default, with a 60-second full-scan fallback. Run the CLI as a systemd service and ship its JSON output to an **operator-controlled alert pipeline** if needed. It emits `new` and `resolved` alerts using stable finding IDs with configurable 0–5-minute grace. These cadences are POC choices, **not measured delivery-time SLOs**. Docker publishes, OS socket changes and external routing are not event-subscribed by this reader; they are only partially visible.
 
+## Chain profile library and simulated nodes
+
+`examples/exposure/chains.json` is a starter library of role profiles for common chains. It assumes that client-facing traffic goes **through a reverse proxy**. RPC and full-node roles extend `https-proxy`, which requires TCP 443 and permits TCP 80 for redirects. `*-validator` roles do not extend it, so they expose P2P only and report 443 as unexpected. The proxy forwards to the chain's RPC and WebSocket ports on loopback or a private network. P2P ports are the only protocol ports exposed directly. RPC, admin, Engine API and metrics ports are forbidden from public sources even on RPC roles. Exposing one directly, bypassing the proxy, is reported as critical. The roles are:
+
+`ethereum-node`, `solana-validator`, `solana-rpc`, `sui-validator`, `sui-fullnode`, `aptos-validator`, `aptos-fullnode`, `cosmos-node`, `celestia-bridge`, `polkadot-node`, `avalanche-node`, `near-node`, `bitcoin-node`, `polygon-node`, `op-stack-node`, `arbitrum-nitro`, `cardano-relay`, `tezos-node`, `algorand-relay` and `tron-node`.
+
+The ports are **common client defaults and are not verified**. Replace them with your fleet's real port sets. Every required P2P port is a named `port_parameter`, such as `ethereum-node.el-p2p` or `cosmos-node.p2p`, so each host can override it. The forbidden RPC and metrics ports are fixed defaults. Any other public port is reported as `unexpected_public_exposure`.
+
+To test a profile without a real node, simulate one. The simulated node follows its profile by default. Use `-expose` to add drift and `-down` to simulate an outage:
+
+```sh
+fleetguardctl simulate-node -config examples/exposure/chains.json -profile ethereum-node \
+  -expose tcp/8545,tcp/8551 -down udp/30303
+```
+
+That run reports `forbidden_exposure` (critical) for the public RPC and Engine API and `required_port_unavailable` for the down P2P port. `go test ./internal/exposure` simulates every role profile in the library automatically. A compliant node must produce no findings, every forbidden port must be flagged when exposed, and every required port must be flagged when down. A new profile is covered as soon as it is added.
+
+### Render per-node configs with Ansible
+
+`deploy/ansible/roles/fleetguard_exposure` renders `/etc/fleetguard/exposure.json` from the library and the host's existing Ansible variables. Before installing the file, it validates it on the host with `fleetguardctl simulate-node`, so an unknown role or a bad port fails the play and is not installed:
+
+```yaml
+# host_vars/eth-rpc-01.yml
+fleetguard_exposure_role: ethereum-node
+fleetguard_exposure_group: ethereum-mainnet            # defaults to the role
+fleetguard_exposure_port_parameters:
+  ethereum-node.el-p2p: "{{ geth_p2p_port }}"          # plain port, or {from, to}
+  ethereum-node.cl-p2p: "{{ lighthouse_p2p_port }}"
+```
+
+`node_id` defaults to `inventory_hostname`. Set `fleetguard_exposure_validate: false` if `fleetguardctl` is not installed on the host yet.
+
 ## Schema and precedence
 
 The local `schema: 1` JSON document declares a node ID, role, service group, assigned named profiles, inheritance, conditional flags and trusted `port_parameters`. Profile entries specify `id`, `direction` (ingress or egress), `transport`, `ports: {from,to}` **or** `port_parameter`, `source`, optional `zone`/`interface`, `intent` (required, permitted, forbidden), and optional `condition`. Source classes are `public`, `private`, `tailnet`, `loopback`, `any`, or a canonical `cidr:192.0.2.0/24`. These are conceptual source categories for auditing, not automatically discoverable internet ACLs.

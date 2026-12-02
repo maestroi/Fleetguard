@@ -28,7 +28,7 @@ import (
 )
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: fleetguardctl version | check-config -kind agent|controller -config FILE | simulate [-a FILE] [-b FILE] [-at RFC3339] | check-safety -config FILE | status|decisions|inspect [IP] -runtime-config FILE | emergency-disable [-state-dir DIR] [-runtime-config FILE] | cleanup-owned -runtime-config FILE | audit-exposure -config FILE (-observed FILE|-live) [-watch] [-interval 5s] [-grace 2s] | hash-token (stdin) | generate-signing-key -private FILE -public FILE")
+	fmt.Fprintln(os.Stderr, "usage: fleetguardctl version | check-config -kind agent|controller -config FILE | simulate [-a FILE] [-b FILE] [-at RFC3339] | check-safety -config FILE | status|decisions|inspect [IP] -runtime-config FILE | emergency-disable [-state-dir DIR] [-runtime-config FILE] | cleanup-owned -runtime-config FILE | audit-exposure -config FILE (-observed FILE|-live) [-watch] [-interval 5s] [-grace 2s] | simulate-node -config FILE -profile NAME [-expose tcp/N,...] [-down udp/N,...] | hash-token (stdin) | generate-signing-key -private FILE -public FILE")
 }
 
 func main() {
@@ -144,6 +144,28 @@ func main() {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "audit-exposure:", err)
+			os.Exit(1)
+		}
+	case "simulate-node":
+		// Offline: evaluate a simulated node for one role profile, with optional drift.
+		flags := flag.NewFlagSet("simulate-node", flag.ExitOnError)
+		configPath := flags.String("config", "", "exposure profile library JSON")
+		name := flags.String("profile", "", "role profile to simulate")
+		expose := flags.String("expose", "", "extra publicly reachable ports, e.g. tcp/8545,udp/9000")
+		down := flags.String("down", "", "ports that probe blocked, e.g. tcp/30303")
+		flags.Parse(os.Args[2:])
+		if flags.NArg() != 0 || *configPath == "" || *name == "" {
+			usage()
+			os.Exit(2)
+		}
+		report, err := simulateNode(*configPath, *name, *expose, *down)
+		if err == nil {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			err = enc.Encode(report)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "simulate-node:", err)
 			os.Exit(1)
 		}
 	case "check-safety":
@@ -358,4 +380,36 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
+}
+
+func simulateNode(configPath, name, expose, down string) (exposure.Report, error) {
+	document, err := exposure.Load(configPath)
+	if err != nil {
+		return exposure.Report{}, err
+	}
+	for _, p := range document.Profiles {
+		if p.Name == name {
+			document.Role, document.Assigned = p.Role, []string{p.Name}
+			if p.Group != "" {
+				document.Group = p.Group
+			}
+		}
+	}
+	if len(document.Assigned) != 1 || document.Assigned[0] != name {
+		return exposure.Report{}, fmt.Errorf("profile %q not found", name)
+	}
+	now := time.Now().UTC()
+	effective, err := exposure.Compile(document, now)
+	if err != nil {
+		return exposure.Report{}, err
+	}
+	exposed, err := exposure.ParsePorts(expose)
+	if err != nil {
+		return exposure.Report{}, err
+	}
+	blocked, err := exposure.ParsePorts(down)
+	if err != nil {
+		return exposure.Report{}, err
+	}
+	return exposure.Evaluate(effective, exposure.Simulate(effective, now, exposed, blocked))
 }

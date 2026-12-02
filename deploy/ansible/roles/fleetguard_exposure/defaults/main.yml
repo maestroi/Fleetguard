@@ -1,0 +1,15 @@
+# Role profile from the library, e.g. ethereum-node, cosmos-node, solana-validator.
+fleetguard_exposure_role: ""
+fleetguard_exposure_group: "{{ fleetguard_exposure_role }}"
+fleetguard_exposure_node_id: "{{ inventory_hostname }}"
+# Override library P2P ports from your own host vars. A plain port or {from, to}:
+#   fleetguard_exposure_port_parameters:
+#     ethereum-node.el-p2p: "{{ geth_p2p_port }}"
+#     solana_dynamic_ports: {from: 8000, to: 10000}
+fleetguard_exposure_port_parameters: {}
+fleetguard_exposure_library: "{{ role_path }}/files/chains.json"
+fleetguard_exposure_path: /etc/fleetguard/exposure.json
+fleetguard_exposure_owner: root
+# Validate the rendered file on the host before installing it (needs fleetguardctl there).
+fleetguard_exposure_validate: true
+fleetguard_ctl: /usr/local/bin/fleetguardctl

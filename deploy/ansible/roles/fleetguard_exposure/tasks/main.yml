@@ -1,0 +1,13 @@
+- name: Require a Fleetguard exposure role
+  ansible.builtin.assert:
+    that: fleetguard_exposure_role | length > 0
+    fail_msg: set fleetguard_exposure_role (e.g. ethereum-node) in host or group vars
+
+- name: Render Fleetguard exposure profile
+  ansible.builtin.template:
+    src: exposure.json.j2
+    dest: "{{ fleetguard_exposure_path }}"
+    owner: "{{ fleetguard_exposure_owner }}"
+    group: "{{ fleetguard_exposure_owner }}"
+    mode: "0600"
+    validate: "{{ (fleetguard_ctl ~ ' simulate-node -profile ' ~ fleetguard_exposure_role ~ ' -config %s') if fleetguard_exposure_validate else omit }}"

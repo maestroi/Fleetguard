@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -24,6 +23,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "ban" || os.Args[1] == "unban" || os.Args[1] == "bans") {
+		if err := runBan(os.Args[1], os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, os.Args[1]+":", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "never-ban" {
 		if err := runNeverBan(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "never-ban:", err)
@@ -245,15 +251,11 @@ func evaluateOffline(serverPath, policyPath, group, approval, labCIDR string, ou
 			if err != nil {
 				return err
 			}
-			var neverBanKeys map[string]ed25519.PublicKey
-			if cfg.NeverBanKeyID != "" {
-				pub, err := auth.LoadNeverBanPublicKey(cfg.NeverBanPublicKeyFile)
-				if err != nil {
-					return err
-				}
-				neverBanKeys = map[string]ed25519.PublicKey{cfg.NeverBanKeyID: pub}
+			protection, err := neverBanKeys(cfg)
+			if err != nil {
+				return err
 			}
-			if err := db.PublishApprovedDecision(group, candidate.Nodes, *candidate.Decision, cfg.SigningKeyID, key, neverBanKeys, now); err != nil {
+			if err := db.PublishApprovedDecision(group, candidate.Nodes, *candidate.Decision, cfg.SigningKeyID, key, protection, now); err != nil {
 				// Transaction rolled back; record the refusal separately.
 				_ = db.Audit("decision_refused", "", group+" decision="+candidate.Decision.ID+" reason="+string(protocol.Reason(err)), now)
 				return err

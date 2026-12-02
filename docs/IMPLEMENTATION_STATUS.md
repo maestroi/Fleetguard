@@ -24,7 +24,7 @@ recorded for enforcement paths. Issues therefore stay open.
 | #41 | P0 | Fleet never-ban set | #7 #9 | merged; lab criterion open | #46 | unit, e2e HTTPS, property, fuzz | lab: peer-IP ban rejected fleet-wide on real firewalld; controller signer rotation workflow |
 | #42 | P1 | Chain/client exposure profiles | #21 | owner WIP (uncommitted, not touched) | – | – | upstream port verification |
 | #43 | P1 | Fleet port-scan detection | #10 | correlation base merged | #27 | unit | trust domains, rollout stages |
-| #44 | P0 | Manual fleet-wide incident ban | #41 | not started | – | – | bulk protocol design (≥5,000 entries) |
+| #44 | P0 | Manual fleet-wide incident ban | #41 | slice 1: CLI ban/unban/bans, /32 only, ≤256 per group (docs/manual-bans.md) | – | – | bulk protocol design (≥5,000 entries) |
 | #45 | epic | Proactive fleet defense | – | tracking | – | – | – |
 | #47 | P0 | Watchdog + independent TTL recovery | #9 | code complete in draft PR #49; lab pending | #49 | unit (hung backend, ping logic, sd_notify) | lab fault-injection run; firewalld fully wedged is uncovered; ~1–2 s gap after crash |
 

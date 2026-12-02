@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/maestroi/Fleetguard/pkg/protocol"
@@ -60,12 +61,19 @@ func (s *DB) PublishApprovedDecision(group string, nodes []string, decision prot
 					if err != nil {
 						return err
 					}
-					if len(current.Decisions) > 0 {
-						return fmt.Errorf("node %s already has an active approval", node)
+					for _, d := range current.Decisions {
+						if !strings.HasPrefix(d.ID, manualIDPrefix) {
+							return fmt.Errorf("node %s already has an active approval", node)
+						}
 					}
 				}
 			}
-			if _, err := s.writeSnapshot(node, group, keyID, key, revision, now, decision.ExpiresAt, []protocol.Decision{decision}); err != nil {
+			// Keep the group's manual bans in the approval snapshot.
+			decisions, err := s.manualDecisions(group, now, decision.ExpiresAt)
+			if err != nil {
+				return err
+			}
+			if _, err := s.writeSnapshot(node, group, keyID, key, revision, now, decision.ExpiresAt, append(decisions, decision)); err != nil {
 				return err
 			}
 		}

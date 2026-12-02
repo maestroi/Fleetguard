@@ -64,7 +64,7 @@ func TestManualBansReachEveryNodeAndLapseWithTheSnapshot(t *testing.T) {
 		if len(got) != 2 || got[0].Source != "203.0.113.7/32" || got[0].ReasonCode != ManualBanReason || len(got[0].DestinationPorts) != 2 {
 			t.Fatalf("%s: %+v", node, got)
 		}
-		if got[0].ExpiresAt.After(now.Add(2 * time.Minute)) {
+		if got[0].ExpiresAt.After(now.Add(SnapshotLifetime)) {
 			t.Fatal("decision outlives its snapshot; a lost controller would not lapse bans")
 		}
 	}
@@ -133,5 +133,62 @@ func TestManualBanCapacityRejectsPerEntry(t *testing.T) {
 	}
 	if _, err := db.AddManualBans("g", BanScope{Service: "s", Transport: "tcp", Ports: []uint16{22}}, sources[:1], 48*time.Hour, "uid:1", "x", nil, now); err == nil {
 		t.Fatal("accepted a TTL over 24h")
+	}
+}
+
+// Agents drop state max_offline_age after their last acceptance (90 s in every
+// example config) and reject decisions over max_decision_ttl (>= 120 s). A
+// snapshot served unchanged for 2 minutes, with decisions expiring exactly
+// 120 s after signing, broke both on the lab VMs.
+func TestSnapshotsAreResignedBeforeAgentsGoStale(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "private", "c.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	public, key, _ := ed25519.GenerateKey(nil)
+	trusted := map[string]ed25519.PublicKey{"k": public}
+	now := time.Now().UTC()
+	snap := func(at time.Time) (uint64, []protocol.Decision) {
+		t.Helper()
+		wire, rev, err := db.Snapshot("node-a", "rpc", "k", key, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := protocol.VerifySignedSnapshot(wire, trusted, protocol.Audience{NodeID: "node-a", ServiceGroup: "rpc"}, 0, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rev, got.Decisions
+	}
+	if _, err := db.AddManualBans("rpc", BanScope{Service: "rpc", Transport: "tcp", Ports: []uint16{443}}, []netip.Prefix{netip.MustParsePrefix("203.0.113.7/32")}, time.Hour, "uid:1", "x", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	first, d := snap(now)
+	if len(d) != 1 || d[0].ExpiresAt.Sub(now) > 100*time.Second {
+		t.Fatalf("decision TTL leaves no skew margin under a 120 s agent cap: %+v", d)
+	}
+	if rev, _ := snap(now.Add(10 * time.Second)); rev != first {
+		t.Fatal("re-signed before the refresh age")
+	}
+	// Every refresh is a new acceptance; with 5 s polls the agent's last
+	// acceptance is never older than refresh + poll, well under 90 s.
+	at := now
+	for i := 0; i < 8; i++ {
+		at = at.Add(SnapshotRefresh + 5*time.Second)
+		rev, d := snap(at)
+		if rev <= first || len(d) != 1 || !d[0].ExpiresAt.After(at.Add(60*time.Second)) {
+			t.Fatalf("poll %d at +%s: rev=%d decisions=%+v", i, at.Sub(now), rev, d)
+		}
+		first = rev
+	}
+
+	// A lab approval is served until it expires, not rebuilt without it.
+	lab := protocol.Decision{ID: "lab-1", Source: "172.29.50.13/32", Action: protocol.ActionDrop, Service: "rpc", Transport: "tcp", DestinationPorts: []uint16{443}, ExpiresAt: at.Add(time.Minute), ReasonCode: "verified_multi_node_abuse"}
+	if err := db.PublishApprovedDecision("rpc", []string{"node-a", "node-b"}, lab, "k", key, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, d := snap(at.Add(45 * time.Second)); len(d) != 2 {
+		t.Fatalf("refresh dropped the lab approval: %+v", d)
 	}
 }

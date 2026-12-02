@@ -19,7 +19,7 @@ fleetguard-controller unban -config server.json -group public-rpc -reason "INC-1
 ## Behaviour
 
 - **Every node in the group** gets the ban, not just the nodes that reported evidence. Cached snapshots for the group are invalidated, so each agent picks up a ban or unban on its next poll.
-- **Bans lapse without the controller.** Each decision expires with its snapshot, at most 2 minutes ahead. The controller re-signs fresh snapshots until the ban's own TTL (1 minute to 24 hours) ends. If the controller is lost, bans fall off within about 2 minutes.
+- **Bans lapse without the controller.** Each decision expires with its snapshot, 90 seconds after signing. The controller re-signs a node's snapshot on the first poll after it is 30 seconds old, until the ban's own TTL (1 minute to 24 hours) ends. If the controller is lost, bans fall off within 90 seconds.
 - **Entries are checked one at a time.** A bad entry is rejected with a reason and the rest still apply:
   - `not_an_ip`
   - `ipv6_unsupported`
@@ -38,7 +38,8 @@ fleetguard-controller unban -config server.json -group public-rpc -reason "INC-1
 Agents still apply their local safety policy to every decision:
 
 - The `-service`, `-transport` and `-ports` values must fall inside the agent's `service_scopes` for the group.
-- `max_decision_ttl_seconds` must be at least 120.
+- `max_decision_ttl_seconds` must be at least 120. Decisions carry 90 seconds, and the remainder absorbs clock skew between controller and agent.
+- `max_offline_age_seconds` must exceed 30 seconds plus `poll_interval_seconds` (the examples use 90 and 5). Otherwise the agent treats its last accepted snapshot as offline and drops bans between re-signs.
 - `max_decisions` caps how many bans one agent accepts.
 
 If the snapshot violates any of these, the agent rejects the **whole snapshot**. It keeps its previous snapshot until that one expires and acks `rejected` with `scope_mismatch`. Check it with `fleetguardctl status`. The agent also withholds a never-ban entry on its own, one at a time, while the rest of the snapshot still applies.

@@ -15,6 +15,7 @@ import "C"
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -248,6 +250,40 @@ func (s *DB) Ingest(e protocol.Evidence, group string, now time.Time) (duplicate
 	return duplicate, err
 }
 
+// SnapshotLifetime bounds every rebuilt snapshot and the decisions in it. It
+// sits 30 s under the 120 s minimum agent max_decision_ttl so a few seconds of
+// clock skew cannot trip ttl_exceeded, and it is how long bans survive a lost
+// controller.
+const SnapshotLifetime = 90 * time.Second
+
+// SnapshotRefresh is how old a cached snapshot may get before the next poll
+// re-signs it. Each re-sign is a fresh acceptance on the agent, so agents with
+// max_offline_age_seconds above SnapshotRefresh + poll interval keep their bans
+// while the controller is reachable.
+// ponytail: one policy_published audit row per node per refresh; batch or
+// drop that audit kind if the audit table grows too fast at fleet scale.
+const SnapshotRefresh = 30 * time.Second
+
+// reusable reports whether a cached, unexpired snapshot is served as is.
+// Snapshots carrying a lab approval are kept until they expire, because a
+// rebuild only knows the group's manual bans and would drop the approval.
+func reusable(envelope protocol.SignedSnapshot, now time.Time) (bool, error) {
+	raw, err := base64.RawStdEncoding.DecodeString(envelope.PayloadBase64)
+	if err != nil {
+		return false, err
+	}
+	var snap protocol.Snapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return false, err
+	}
+	for _, d := range snap.Decisions {
+		if !strings.HasPrefix(d.ID, manualIDPrefix) {
+			return true, nil
+		}
+	}
+	return now.Sub(snap.IssuedAt) < SnapshotRefresh, nil
+}
+
 // Snapshot returns the current signed desired state for the authenticated node
 // and group. When the current policy expires, it publishes an empty snapshot.
 func (s *DB) Snapshot(node, group, keyID string, key ed25519.PrivateKey, now time.Time) (protocol.SignedSnapshot, uint64, error) {
@@ -274,10 +310,12 @@ func (s *DB) Snapshot(node, group, keyID string, key ed25519.PrivateKey, now tim
 				if err := json.Unmarshal([]byte(row[2]), &envelope); err != nil {
 					return err
 				}
-				return nil
+				if keep, err := reusable(envelope, now); err != nil || keep {
+					return err
+				}
 			}
 		}
-		expires := now.Add(2 * time.Minute)
+		expires := now.Add(SnapshotLifetime)
 		decisions, err := s.manualDecisions(group, now, expires)
 		if err != nil {
 			return err

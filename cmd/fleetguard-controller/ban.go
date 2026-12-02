@@ -193,12 +193,17 @@ func readEntries(args []string, stdin io.Reader) ([]string, error) {
 // parseSources accepts public IPv4 hosts (bare or /32) and rejects every
 // other entry individually with a reason. Prefixes and ranges come with the
 // hash:net backend (#44 follow-up).
+func isAddr(s string) bool {
+	_, err := netip.ParseAddr(strings.TrimSpace(s))
+	return err == nil
+}
+
 func parseSources(entries []string, allowPrivate bool, controller netip.Addr) ([]netip.Prefix, map[string]string) {
 	var out []netip.Prefix
 	rejected := map[string]string{}
 	seen := map[netip.Prefix]bool{}
 	for _, e := range entries {
-		if strings.Contains(e, "-") {
+		if lo, hi, ok := strings.Cut(e, "-"); ok && isAddr(lo) && isAddr(hi) {
 			rejected[e] = "range_unsupported"
 			continue
 		}
@@ -215,15 +220,15 @@ func parseSources(entries []string, allowPrivate bool, controller netip.Addr) ([
 			rejected[e] = "not_an_ip"
 			continue
 		}
+		addr = addr.Unmap()
 		switch {
-		case !addr.Unmap().Is4():
+		case !addr.Is4():
 			rejected[e] = "ipv6_unsupported"
 			continue
-		case addr == controller:
+		case addr == controller.Unmap():
 			rejected[e] = "controller_address"
 			continue
 		}
-		addr = addr.Unmap()
 		if !addr.IsGlobalUnicast() || addr.IsLinkLocalUnicast() || addr == netip.AddrFrom4([4]byte{255, 255, 255, 255}) || cgnat.Contains(addr) ||
 			(addr.IsPrivate() && !allowPrivate) {
 			rejected[e] = "non_public"

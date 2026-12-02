@@ -162,6 +162,9 @@ func (s *DB) UpdateNeverBan(additions []protocol.Protection, renew bool, actor, 
 		if _, err = s.exec("INSERT INTO audit(received_at,kind,node_id,detail) VALUES(?,?,?,?)", instant(now), "never_ban_updated", actor, detail); err != nil {
 			return err
 		}
+		if err := s.dropNeverBannedManual(next, now); err != nil {
+			return err
+		}
 		result = NeverBanRevision{List: next, Envelope: wire, Actor: actor, Reason: reason}
 		return nil
 	})

@@ -8,10 +8,11 @@
 # - Restart quickly so recovered, still-valid signed state is re-applied. If
 #   the agent keeps failing, systemd stops retrying and OnFailure latches
 #   emergency-disable, which also removes only Fleetguard-owned drops.
-# Requires systemd >= 209 (RHEL/Alma/Rocky 8 ship 239). RestartMode= needs
-# >= 254; older versions ignore it with a warning and then OnFailure fires on
-# the FIRST crash (fail-safe: latches emergency-disable until an operator
-# clears it).
+# Requires systemd >= 209 (RHEL/Alma/Rocky 8 ship 239). OnFailure fires on
+# single crashes too (systemd 255 does so even with RestartMode=direct), so
+# the emergency unit's ExecCondition latches only once systemd stops restarting. That
+# needs systemd >= 243; older versions latch on the FIRST crash (fail-safe:
+# emergency-disable stays on until an operator clears it).
 # WatchdogSec must be >= 3x reconcile_interval_seconds + 15s reconcile
 # timeout; the agent refuses to start otherwise.
 [Unit]
@@ -32,8 +33,8 @@ TimeoutStartSec=60
 TimeoutStopSec=30
 Restart=always
 RestartSec=1
-# systemd >= 254: auto-restarts skip the failed state, so OnFailure fires only
-# once StartLimitBurst is exhausted, not on every crash.
+# systemd >= 254: auto-restarts skip the failed state. Not relied on; see the
+# ExecCondition in fleetguard-agent-emergency.service.
 RestartMode=direct
 
 [Install]

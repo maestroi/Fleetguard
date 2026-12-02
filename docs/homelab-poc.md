@@ -120,3 +120,22 @@ The broad-CIDR, replay and tampered-payload cases are covered by unit tests only
 1. **Permanent interface binding is required.** On agent A, `enp6s18` was bound to `public` at runtime only. A reload left no active zone, so the backend refused all writes, including cleanup, with `zone or source-based routing mismatch`. This fail-closed behaviour also dropped the active ban. Fix: `firewall-cmd --permanent --zone=public --add-interface=<nic>` on each agent before enforcement. A reload also removes runtime-only allow rules, such as the TCP 9464 metrics rule.
 2. **Fixed: trusted-key rotation stopped the agent from starting.** When the stored snapshot's key was no longer trusted, the agent exited at startup. It now starts without restoring decisions, keeps the revision watermark so older snapshots remain rejected, and waits for a fresh snapshot.
 3. **Fixed for crashes: a dead agent left drops in place.** The pre-provisioned ipsets have no kernel timeouts. Run the agent with `deploy/systemd/fleetguard-agent.service`, which uses `Restart=always` and `RestartMode=direct` and requires systemd 254 or later. Without `RestartMode=direct`, `OnFailure` fires on the first crash. Repeated failures trigger `fleetguard-agent-emergency.service`. Runtime ipset entries do not survive a reboot. The remaining gap is an agent that hangs without exiting; a systemd watchdog would cover that case.
+
+## Results: pve05 manual-ban and watchdog run (2026-12-02)
+
+This run used the controller with manual bans (#44, PR #54) and both agents under `deploy/systemd/fleetguard-agent.service` in `enforce` mode, with TCP 22 scoped. The test source was the generator, `172.29.50.13`, admitted with `-allow-private`.
+
+| Test | Result |
+|---|---|
+| `ban` with valid and invalid entries mixed | Pass after fix. The generator was accepted. Each bad entry was rejected with its reason (`prefix_unsupported`, `range_unsupported`, `controller_address`, `non_public`). `not-an-ip` was first misreported as a range. |
+| Ban reaches both agents | Pass after fix. Generator TCP 22 was dropped on both agents; TCP 2222 and the controller stayed open. See finding 1. |
+| Ban held across snapshot re-signs | Pass after fix. 200 of 200 probes at 0.5 s intervals over 5 minutes were blocked on both agents, and each agent applied 11 re-signed revisions. |
+| Watchdog fault injection (#47) | Pass after fix. See [watchdog lab acceptance](watchdog.md#lab-acceptance-disposable-vm-only) and finding 2. |
+
+### Findings
+
+1. **Fixed: manual bans flapped.** The controller served one cached snapshot for 2 minutes, while the agents' `max_offline_age_seconds` is 90, so bans dropped 90 s after each acceptance. Decisions also expired exactly 120 s after signing, equal to the agents' TTL cap. With about 1.5 s of clock skew (there is no NTP on the isolated bridge), the next snapshot failed with `ttl_exceeded`. Snapshots now live 90 s and are re-signed on the first poll after 30 s.
+2. **Fixed: a single crash latched emergency-disable.** On systemd 255, `OnFailure` fired on the first SIGKILL despite `RestartMode=direct`. The emergency unit now latches only if the agent is still `failed` 5 s later.
+3. **Docker blocks enforcement.** With Docker running, the `docker` zone (docker0) is active next to `public`. The backend then refuses with `expected exactly one active host INPUT zone`. For this run, Docker was stopped on the agent VMs. Real Docker hosts will hit this; it needs a design decision.
+4. **`fleetguardctl status` reports drift while bans are active.** It inspects from a separate process without provenance, so it reports `live state differs` for any non-empty owned set. Use the agent's journal status lines or metrics instead.
+5. **Lab upkeep.** Guests lose their lab IPv4 on reboot (netplan DHCP, but no DHCP server on `vmbr50`); they were re-added with `ip addr add` at runtime. The controller's 7-day lab TLS certificate had expired and was re-issued for 30 days with the same key.

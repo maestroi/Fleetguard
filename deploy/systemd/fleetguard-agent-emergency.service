@@ -1,8 +1,17 @@
 # Triggered by fleetguard-agent.service OnFailure. Clear the latch manually
 # (rm /var/lib/fleetguard/emergency-disabled) after investigating.
+#
+# OnFailure also fires on single crashes and watchdog kills that systemd will
+# restart: systemd 255 does so even with RestartMode=direct (pve05 lab,
+# 2026-12-02). ExecCondition latches only if the agent is still failed 5 s
+# later (RestartSec=1), i.e. systemd gave up after StartLimitBurst. The unit
+# Result is no help: a crash loop ends with Result=signal, not
+# start-limit-hit. systemd < 243 ignores ExecCondition and latches on the
+# first failure (fail-safe).
 [Unit]
 Description=Fleetguard emergency disable after repeated agent failure
 
 [Service]
 Type=oneshot
+ExecCondition=/bin/sh -c 'sleep 5; test "$(systemctl show -p ActiveState --value fleetguard-agent.service)" = failed'
 ExecStart=/usr/local/bin/fleetguardctl emergency-disable -state-dir /var/lib/fleetguard -runtime-config /etc/fleetguard/agent-runtime.json

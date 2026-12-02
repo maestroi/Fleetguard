@@ -8,12 +8,12 @@ each failure and what does not.
 |---|---|---|---|
 | Controller down / partition | snapshot lease + `max_offline_age` (≤300 s) | agent reconcile | rootless unit |
 | Clean stop | agent `RemoveOwned` on exit, then `ExecStopPost` | agent, then cleanup command | rootless unit (cleanup no-op path) |
-| Crash / SIGKILL | `ExecStopPost` cleanup, restart re-applies still-valid signed state | `fleetguardctl cleanup-owned` | lab pending |
+| Crash / SIGKILL | `ExecStopPost` cleanup, restart re-applies still-valid signed state | `fleetguardctl cleanup-owned` | lab 2026-12-02 (re-applied after 2 s) |
 | Blocked D-Bus call | 15 s `ReconcileTimeout` on every backend call (godbus honours context cancellation) | next reconcile; watchdog if it persists | rootless unit (`TestReconcileTimeoutBoundsHungBackend`) |
-| Hang / deadlock / SIGSTOP | `WatchdogSec=60`; `WATCHDOG=1` only after a **successful** reconcile → SIGABRT, SIGKILL after `TimeoutStopSec` | `ExecStopPost` cleanup | rootless unit (ping logic); lab pending |
+| Hang / deadlock / SIGSTOP | `WatchdogSec=60`; `WATCHDOG=1` only after a **successful** reconcile → SIGABRT, SIGKILL after `TimeoutStopSec` | `ExecStopPost` cleanup | rootless unit (ping logic); lab 2026-12-02 (agent SIGSTOP: killed at ~60 s) |
 | Reconcile failing repeatedly | no pings → watchdog kill → restart | `ExecStopPost` cleanup | rootless unit |
-| Crash loop | `StartLimitBurst=5` / 120 s → `OnFailure` emergency latch | emergency-disable D-Bus cleanup | existing |
-| firewalld wedged entirely | nothing can remove entries via firewalld | **not covered**; documented limitation | – |
+| Crash loop | `StartLimitBurst=5` / 120 s → `OnFailure` emergency latch, gated by `ExecCondition` so single crashes do not latch | emergency-disable D-Bus cleanup | lab 2026-12-02 |
+| firewalld wedged entirely | watchdog kills the agent (no successful reconcile); cleanup times out until firewalld resumes | **not covered** while wedged; documented limitation | lab 2026-12-02 (firewalld SIGSTOP: killed at ~60 s, ban re-applied after resume) |
 | Clock jump | leases use wall-clock expiry; restored state rejects acceptance timestamps in the future | – | existing unit tests |
 
 **Trade-off.** Because cleanup runs after *every* stop, a SIGKILL'd agent's
@@ -29,10 +29,13 @@ cannot trigger kills. Watchdog health is exported as
 
 **systemd compatibility.** Uses `Type=notify`, `NotifyAccess=main`,
 `WatchdogSec`, `ExecStopPost`, `OnFailure` and `StartLimit*`, all available
-since systemd 209 (EL8 ships 239). `RestartMode=direct` needs systemd 254 or
-later. On older versions `OnFailure` fires on the first crash, which latches
-emergency disable (fail-safe). sd_notify is implemented with the standard
-library; there is no libsystemd dependency.
+since systemd 209 (EL8 ships 239). `OnFailure` also fires on single crashes
+that systemd then restarts. On systemd 255 (Ubuntu 24.04) it did so even with
+`RestartMode=direct`, latching emergency disable on the first SIGKILL. The
+emergency unit therefore has an `ExecCondition` that latches only when the
+agent is still `failed` 5 seconds later, after systemd has stopped restarting it. `ExecCondition` needs systemd 243 or
+later; older versions latch on the first crash (fail-safe). sd_notify is
+implemented with the standard library; there is no libsystemd dependency.
 
 ## Kernel-enforced expiry: investigated, not usable through firewalld
 
@@ -56,10 +59,31 @@ stays open until the lab run below passes).
 
 ## Lab acceptance (disposable VM only)
 
-`scripts/lab/watchdog-fault-injection.sh` installs a ban, then for each of
-SIGKILL, SIGSTOP and a blocked firewalld (`SIGSTOP` to firewalld) requires
-the `ExecStopPost` cleanup confirmation in the journal within
-`WatchdogSec + TimeoutStopSec + 10 s`. The restarted agent legitimately
-re-applies still-valid signed bans afterwards. It
-refuses to run without the lab marker file and never touches non-Fleetguard
-objects.
+`scripts/lab/watchdog-fault-injection.sh` needs a still-valid ban installed.
+For each fault it takes a journal cursor and then injects the fault:
+
+| Fault | Pass condition |
+|---|---|
+| SIGKILL | `ExecStopPost` cleanup and the ban re-applied by the restarted agent |
+| Agent SIGSTOP | watchdog timeout, then cleanup and re-apply |
+| firewalld SIGSTOP | watchdog timeout while firewalld is frozen, then re-apply after it resumes |
+
+Every fault fails if the emergency latch appears. The script refuses to run
+without the lab marker file or with the latch already set, and it never touches
+non-Fleetguard objects.
+
+**Result, 2026-12-02** (pve05 `fg-agent-a`, Ubuntu 24.04.2, systemd 255.4,
+firewalld 2.1.1):
+
+| Case | Result |
+|---|---|
+| SIGKILL | pass in 2 s |
+| Agent SIGSTOP | pass in about 60 s (watchdog kill) |
+| firewalld SIGSTOP | pass in about 60 s |
+| Crash loop (7 SIGKILLs at 3 s intervals) | latch set; only Fleetguard drops removed |
+| Single SIGKILL | no latch |
+
+The first run found that `OnFailure` latched emergency-disable on a single
+SIGKILL despite `RestartMode=direct`, hence the `ExecCondition`. It also showed
+that the earlier version of the script could pass on a cleanup line left by its
+own setup restart.

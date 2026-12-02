@@ -99,10 +99,11 @@ func runBan(command string, args []string, stdin io.Reader, out io.Writer) error
 		if *all == (len(entries) > 0) {
 			return errors.New("unban needs either entries or -all")
 		}
-		if *all {
-			sources = nil
+		if !*all && len(sources) == 0 {
+			// Never let a list of typos fall through to "remove everything".
+			return fmt.Errorf("no valid entries; refusing to unban: %v", rejected)
 		}
-		removed, err := db.RemoveManualBans(*group, sources, actor, *reason, now)
+		removed, err := db.RemoveManualBans(*group, sources, *all, actor, *reason, now)
 		if err != nil {
 			return err
 		}

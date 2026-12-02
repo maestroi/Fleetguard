@@ -89,7 +89,14 @@ func TestManualBansReachEveryNodeAndLapseWithTheSnapshot(t *testing.T) {
 	}
 
 	// Unban reaches every node on its next poll.
-	removed, err := db.RemoveManualBans(group, ips("203.0.113.8/32"), "uid:1", "done", now)
+	// An empty source list must never widen to "remove everything".
+	if _, err := db.RemoveManualBans(group, nil, false, "uid:1", "typo", now); err == nil {
+		t.Fatal("empty unban accepted")
+	}
+	if _, err := db.RemoveManualBans(group, ips("203.0.113.8/32"), true, "uid:1", "both", now); err == nil {
+		t.Fatal("sources plus all accepted")
+	}
+	removed, err := db.RemoveManualBans(group, ips("203.0.113.8/32"), false, "uid:1", "done", now)
 	if err != nil || len(removed) != 1 {
 		t.Fatal(removed, err)
 	}

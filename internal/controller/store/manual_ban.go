@@ -135,11 +135,14 @@ func (s *DB) AddManualBans(group string, scope BanScope, sources []netip.Prefix,
 	return result, err
 }
 
-// RemoveManualBans ends active bans for the given sources, or all bans in the
-// group when sources is nil. It returns the sources removed.
-func (s *DB) RemoveManualBans(group string, sources []netip.Prefix, actor, reason string, now time.Time) ([]string, error) {
+// RemoveManualBans ends active bans for the given sources, or every ban in
+// the group only when all is true. It returns the sources removed.
+func (s *DB) RemoveManualBans(group string, sources []netip.Prefix, all bool, actor, reason string, now time.Time) ([]string, error) {
 	if group == "" || actor == "" || !validNeverBanMetadata(reason, 256) {
 		return nil, errors.New("unban needs a group, an actor and a printable reason")
+	}
+	if all == (len(sources) > 0) {
+		return nil, errors.New("unban needs either sources or all, not both or neither")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -154,7 +157,7 @@ func (s *DB) RemoveManualBans(group string, sources []netip.Prefix, actor, reaso
 			want[p.String()] = true
 		}
 		for _, b := range active {
-			if sources != nil && !want[b.Source] {
+			if !all && !want[b.Source] {
 				continue
 			}
 			if _, err := s.exec("UPDATE manual_bans SET removed_at=? WHERE id=?", instant(now), strconv.FormatUint(b.ID, 10)); err != nil {

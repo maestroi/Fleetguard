@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,7 +91,7 @@ func multiSnapshot(t *testing.T, priv ed25519.PrivateKey, now time.Time, revisio
 	t.Helper()
 	decisions := []protocol.Decision{}
 	for i, src := range sources {
-		decisions = append(decisions, protocol.Decision{ID: "d" + string(rune('a'+i)), Source: src, Action: protocol.ActionDrop, Service: "ssh",
+		decisions = append(decisions, protocol.Decision{ID: "d" + strconv.Itoa(i), Source: src, Action: protocol.ActionDrop, Service: "ssh",
 			Transport: protocol.TransportTCP, DestinationPorts: []uint16{2222}, ExpiresAt: now.Add(100 * time.Second), ReasonCode: "operator_incident"})
 	}
 	signed, err := protocol.SignSnapshot(protocol.Snapshot{Schema: protocol.SchemaVersion, Revision: revision, IssuedAt: now, ExpiresAt: now.Add(110 * time.Second),
@@ -445,7 +446,7 @@ func TestFleetListNeverRemovesLocalProtection(t *testing.T) {
 		t.Fatal(err)
 	}
 	ack, err := env.e.Accept(ctx, multiSnapshot(t, env.priv, *env.now, 1, "10.5.6.7/32"))
-	if err == nil || ack.State != protocol.StateRejected || ack.Reason != protocol.ReasonScopeMismatch {
+	if err != nil || ack.State != protocol.StatePartial || ack.Reason != protocol.ReasonProtectedSource || env.e.Status().LocalWithheld != 1 {
 		t.Fatalf("locally protected source accepted with fleet list present: %+v %v", ack, err)
 	}
 	if len(env.fake.applied) != 0 {

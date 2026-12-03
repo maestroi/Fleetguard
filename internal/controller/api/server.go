@@ -114,10 +114,39 @@ func New(r auth.Registry, db *store.DB, keyID string, key ed25519.PrivateKey, cl
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "fleetguard_controller_info",
 			Help: "Build and mode information.", ConstLabels: prometheus.Labels{"version": buildinfo.Version, "mode": "observe"}}, func() float64 { return 1 }),
 	)
+	s.reg.MustRegister(manualBanCollector{s})
 	for _, v := range []prometheus.Counter{s.storage.WithLabelValues("ingest"), s.storage.WithLabelValues("snapshot"), s.storage.WithLabelValues("ack"), s.storage.WithLabelValues("audit"), s.storage.WithLabelValues("never_ban")} {
 		v.Add(0) // pre-create series so rate() and absent-alerts work from the first scrape
 	}
 	return s
+}
+
+var (
+	descManualActive   = prometheus.NewDesc("fleetguard_controller_manual_bans_active", "Active operator bans per service group (#44).", []string{"group"}, nil)
+	descManualRejected = prometheus.NewDesc("fleetguard_controller_manual_ban_entries_rejected_total", "Ban request entries rejected one at a time, by bounded reason.", []string{"reason"}, nil)
+)
+
+// manualBanCollector reads ban totals from SQLite at scrape time; the ban
+// CLI writes the store directly, so the server holds no counters for it.
+type manualBanCollector struct{ s *Server }
+
+func (c manualBanCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- descManualActive
+	ch <- descManualRejected
+}
+
+func (c manualBanCollector) Collect(ch chan<- prometheus.Metric) {
+	active, rejected, err := c.s.db.ManualBanStats(c.s.now())
+	if err != nil {
+		c.s.storage.WithLabelValues("manual_bans").Inc()
+		return
+	}
+	for group := range c.s.currentRegistry().Groups {
+		ch <- prometheus.MustNewConstMetric(descManualActive, prometheus.GaugeValue, float64(active[group]), group)
+	}
+	for reason, n := range rejected {
+		ch <- prometheus.MustNewConstMetric(descManualRejected, prometheus.CounterValue, float64(n), reason)
+	}
 }
 
 // MetricsRegistry exposes the per-server registry for the separate listener.

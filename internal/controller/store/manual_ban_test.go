@@ -121,14 +121,14 @@ func TestManualBanCapacityRejectsPerEntry(t *testing.T) {
 	defer db.Close()
 	now := time.Now().UTC()
 	var sources []netip.Prefix
-	for i := 0; i < protocol.MaxDecisions+3; i++ {
+	for i := 0; i < MaxGroupBans+3; i++ {
 		sources = append(sources, netip.PrefixFrom(netip.AddrFrom4([4]byte{203, 0, byte(i >> 8), byte(i)}), 32))
 	}
 	res, err := db.AddManualBans("g", BanScope{Service: "s", Transport: "tcp", Ports: []uint16{22}}, sources, time.Hour, "uid:1", "flood", nil, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Accepted) != protocol.MaxDecisions || len(res.Rejected) != 3 {
+	if len(res.Accepted) != MaxGroupBans || len(res.Rejected) != 3 {
 		t.Fatalf("accepted=%d rejected=%d", len(res.Accepted), len(res.Rejected))
 	}
 	if _, err := db.AddManualBans("g", BanScope{Service: "s", Transport: "tcp", Ports: []uint16{22}}, sources[:1], 48*time.Hour, "uid:1", "x", nil, now); err == nil {
@@ -190,5 +190,93 @@ func TestSnapshotsAreResignedBeforeAgentsGoStale(t *testing.T) {
 	}
 	if _, d := snap(at.Add(45 * time.Second)); len(d) != 2 {
 		t.Fatalf("refresh dropped the lab approval: %+v", d)
+	}
+}
+
+// #44: 5,000 bans plus a prefix reach every node as one compact set within
+// the envelope bound; a prefix overlapping never-ban is rejected per entry;
+// distinct scopes are capped; rejections are totalled for metrics.
+func TestBulkBansSignAsOneSet(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "private", "c.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	public, key, _ := ed25519.GenerateKey(nil)
+	fleetPub, fleetKey, _ := ed25519.GenerateKey(nil)
+	keys := map[string]ed25519.PublicKey{"fleet": fleetPub}
+	now := time.Now().UTC()
+	if _, err := db.UpdateNeverBan([]protocol.Protection{{CIDR: "198.51.100.7/32", Category: protocol.ProtectionPeers}}, false, "uid:1", "peer", "fleet", fleetKey, now, 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	scope := BanScope{Service: "rpc", Transport: "tcp", Ports: []uint16{443}}
+	sources := []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("198.51.100.0/24")}
+	for i := range 5000 {
+		sources = append(sources, netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 18 + byte(i>>16), byte(i >> 8), byte(i)}), 32))
+	}
+	start := time.Now()
+	res, err := db.AddManualBans("rpc", scope, sources, time.Hour, "uid:1", "INC-2", keys, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("5,002-entry ban stored in %s", time.Since(start))
+	if len(res.Accepted) != 5001 || res.Rejected["198.51.100.0/24"] != string(protocol.ReasonProtectedSource) {
+		t.Fatalf("accepted=%d rejected=%v", len(res.Accepted), res.Rejected)
+	}
+	if err := db.AuditManualBan("rpc", scope, res, "hash", "uid:1", "INC-2", time.Hour, now); err != nil {
+		t.Fatal(err)
+	}
+	wire, _, err := db.Snapshot("node-a", "rpc", "k", key, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := len(wire.PayloadBase64); size > protocol.MaxEnvelopeBytes/2 {
+		t.Fatalf("5,001-entry snapshot payload is %d bytes", size)
+	}
+	snap, err := protocol.VerifySignedSnapshot(wire, map[string]ed25519.PublicKey{"k": public}, protocol.Audience{NodeID: "node-a", ServiceGroup: "rpc"}, 0, now)
+	if err != nil || len(snap.Decisions) != 5001 {
+		t.Fatalf("decisions=%d %v", len(snap.Decisions), err)
+	}
+	// One more scope is fine; past MaxGroupScopes new scopes are refused per entry.
+	for port := range uint16(MaxGroupScopes) {
+		res, err = db.AddManualBans("rpc", BanScope{Service: "rpc", Transport: "tcp", Ports: []uint16{1000 + port}}, sources[2:3], time.Hour, "uid:1", "x", keys, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res.Rejected[sources[2].String()] != "group_scope_capacity" {
+		t.Fatalf("scope cap: %+v", res)
+	}
+	if err := db.AuditManualBan("rpc", scope, res, "hash", "uid:1", "x", time.Hour, now); err != nil {
+		t.Fatal(err)
+	}
+	active, rejected, err := db.ManualBanStats(now)
+	if err != nil || active["rpc"] != 5001+MaxGroupScopes-1 || rejected["protected_source"] != 1 || rejected["group_scope_capacity"] != 1 {
+		t.Fatalf("stats active=%v rejected=%v %v", active, rejected, err)
+	}
+}
+
+// A ban ending inside the snapshot is rounded down, never enforced late.
+func TestManualSetsNeverOutliveTheirBan(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "private", "c.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Date(2026, 12, 3, 12, 0, 5, 0, time.UTC)
+	scope := BanScope{Service: "rpc", Transport: "tcp", Ports: []uint16{443}}
+	for i, ttl := range []time.Duration{time.Minute + 50*time.Second, time.Minute + 54*time.Second, time.Hour} {
+		at := now.Add(-time.Minute)
+		if _, err := db.AddManualBans("rpc", scope, []netip.Prefix{netip.PrefixFrom(netip.AddrFrom4([4]byte{203, 0, 113, byte(i + 1)}), 32)}, ttl, "uid:1", "x", nil, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sets, err := db.manualSets("rpc", now, now.Add(SnapshotLifetime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 12:00:55 and 12:00:59 both round down to 12:00:30; the hour ban takes the snapshot expiry.
+	if len(sets) != 2 || len(sets[0].Sources) != 2 || !sets[0].ExpiresAt.Equal(time.Date(2026, 12, 3, 12, 0, 30, 0, time.UTC)) || !sets[1].ExpiresAt.Equal(now.Add(SnapshotLifetime)) {
+		t.Fatalf("sets %+v", sets)
 	}
 }

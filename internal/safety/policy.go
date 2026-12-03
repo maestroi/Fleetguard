@@ -13,7 +13,6 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/maestroi/Fleetguard/internal/firewall"
@@ -127,7 +126,7 @@ func (p Policy) Validate() error {
 		return errors.New("max_decision_ttl_seconds must be 1-300")
 	}
 	if p.MaxDecisions <= 0 || p.MaxDecisions > protocol.MaxDecisions {
-		return errors.New("max_decisions must be 1-256")
+		return fmt.Errorf("max_decisions must be 1-%d", protocol.MaxDecisions)
 	}
 	if len(p.ServiceScopes) == 0 || len(p.ServiceScopes) > 64 {
 		return errors.New("1-64 explicit service scopes required")
@@ -187,7 +186,7 @@ func (p Policy) Authorize(s protocol.Snapshot, expected protocol.Audience, now t
 	if runtime.Disabled {
 		return reject("emergency_disabled", "", "local emergency kill switch is active")
 	}
-	if runtime.BackendName != "firewalld" || !runtime.Verified || runtime.Capabilities.Simulated || !runtime.Capabilities.IPv4 || !runtime.Capabilities.ScopedPorts {
+	if (runtime.BackendName != "firewalld" && runtime.BackendName != "nftables") || !runtime.Verified || runtime.Capabilities.Simulated || !runtime.Capabilities.IPv4 || !runtime.Capabilities.ScopedPorts {
 		return reject("unverified_backend", "", "backend and port-scoped INPUT rule ordering must be independently verified")
 	}
 	return p.CheckCandidate(s, expected, now, runtime)
@@ -213,48 +212,17 @@ func (p Policy) CheckCandidate(s protocol.Snapshot, expected protocol.Audience, 
 	if len(s.Decisions) > p.MaxDecisions {
 		return reject("too_many_decisions", "", "local entry cap exceeded")
 	}
-	protected := make([]netip.Prefix, 0, len(p.ProtectedCIDRs)+len(p.ControllerIPs)+8)
-	for _, raw := range p.ProtectedCIDRs {
-		prefix, _ := netip.ParsePrefix(raw)
-		protected = append(protected, prefix)
-	}
-	for _, raw := range p.ControllerIPs {
-		ip, _ := netip.ParseAddr(raw)
-		bits := 128
-		if ip.Is4() {
-			bits = 32
-		}
-		protected = append(protected, netip.PrefixFrom(ip, bits))
-	}
-	probe := runtime.InterfacePrefixes
-	if probe == nil {
-		probe = hostInterfacePrefixes
-	}
-	for _, name := range p.ManagementInterfaces {
-		prefixes, err := probe(name)
-		if err != nil || len(prefixes) == 0 {
-			return reject("management_interface_unverified", "", "cannot establish protected management interface "+name)
-		}
-		for _, prefix := range prefixes {
-			if !prefix.IsValid() || prefix.Addr().Is4In6() {
-				return reject("management_interface_unverified", "", "invalid management interface addresses")
-			}
-			protected = append(protected, prefix.Masked())
-		}
+	protected, err := p.Protections(runtime)
+	if err != nil {
+		return err
 	}
 	for _, d := range s.Decisions {
 		src, err := netip.ParsePrefix(d.Source)
-		if err != nil || !src.Addr().Is4() || src.Bits() != 32 || src.Masked() != src {
-			return reject("invalid_source", d.ID, "only IPv4 host /32 is allowed")
+		if err != nil || !protocol.ValidSource(d.Source) {
+			return reject("invalid_source", d.ID, "only IPv4 /16-/32 sources are allowed")
 		}
-		addr := src.Addr()
-		if addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsUnspecified() || addr.IsMulticast() || strings.HasPrefix(addr.String(), "255.") {
-			return reject("protected_source", d.ID, "system/reserved source cannot be blocked")
-		}
-		for _, prefix := range protected {
-			if prefix.Contains(addr) {
-				return reject("protected_source", d.ID, "source overlaps a locally protected network")
-			}
+		if protected.Overlaps(src) {
+			return reject("protected_source", d.ID, "source overlaps a locally protected or reserved network")
 		}
 		if !d.ExpiresAt.After(now) || d.ExpiresAt.Sub(now) > time.Duration(p.MaxDecisionTTLSeconds)*time.Second {
 			return reject("ttl_exceeded", d.ID, "decision expired or exceeds local TTL cap")
@@ -288,6 +256,45 @@ func (p Policy) CheckCandidate(s protocol.Snapshot, expected protocol.Audience, 
 		}
 	}
 	return nil
+}
+
+// reserved sources are never blocked, whatever the policy says.
+var reserved = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("224.0.0.0/4"), netip.MustParsePrefix("255.0.0.0/8"),
+}
+
+// Protections indexes every source this host must never block: reserved
+// ranges, protected CIDRs, controller IPs and the live management interface
+// networks. Agents use it to withhold protected entries one at a time; an
+// error means a management interface cannot be established.
+func (p Policy) Protections(runtime Runtime) (*protocol.ProtectionIndex, error) {
+	protected := append(make([]netip.Prefix, 0, len(reserved)+len(p.ProtectedCIDRs)+len(p.ControllerIPs)+8), reserved...)
+	for _, raw := range p.ProtectedCIDRs {
+		prefix, _ := netip.ParsePrefix(raw)
+		protected = append(protected, prefix)
+	}
+	for _, raw := range p.ControllerIPs {
+		ip, _ := netip.ParseAddr(raw)
+		protected = append(protected, netip.PrefixFrom(ip, ip.BitLen()))
+	}
+	probe := runtime.InterfacePrefixes
+	if probe == nil {
+		probe = hostInterfacePrefixes
+	}
+	for _, name := range p.ManagementInterfaces {
+		prefixes, err := probe(name)
+		if err != nil || len(prefixes) == 0 {
+			return nil, reject("management_interface_unverified", "", "cannot establish protected management interface "+name)
+		}
+		for _, prefix := range prefixes {
+			if !prefix.IsValid() || prefix.Addr().Is4In6() {
+				return nil, reject("management_interface_unverified", "", "invalid management interface addresses")
+			}
+			protected = append(protected, prefix.Masked())
+		}
+	}
+	return protocol.NewProtectionIndex(protected), nil
 }
 
 func hostInterfacePrefixes(name string) ([]netip.Prefix, error) {

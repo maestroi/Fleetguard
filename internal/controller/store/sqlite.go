@@ -94,6 +94,8 @@ func Open(path string) (*DB, error) {
 		`CREATE TABLE IF NOT EXISTS never_ban_revisions (revision INTEGER PRIMARY KEY CHECK(revision > 0), issued_at TEXT NOT NULL, envelope TEXT NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS manual_bans (id INTEGER PRIMARY KEY AUTOINCREMENT, group_id TEXT NOT NULL, source TEXT NOT NULL, service TEXT NOT NULL, transport TEXT NOT NULL, ports TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, removed_at TEXT NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL)`,
 		`CREATE INDEX IF NOT EXISTS manual_bans_active_idx ON manual_bans(group_id,removed_at,expires_at)`,
+		`CREATE INDEX IF NOT EXISTS manual_bans_source_idx ON manual_bans(group_id,source)`,
+		`CREATE TABLE IF NOT EXISTS manual_ban_rejections (reason TEXT PRIMARY KEY, total INTEGER NOT NULL)`,
 		`CREATE TRIGGER IF NOT EXISTS audit_bounded AFTER INSERT ON audit BEGIN DELETE FROM audit WHERE id <= (SELECT MAX(id) - 20000 FROM audit); END;`,
 	} {
 		if _, err := s.exec(sql); err != nil {
@@ -316,11 +318,11 @@ func (s *DB) Snapshot(node, group, keyID string, key ed25519.PrivateKey, now tim
 			}
 		}
 		expires := now.Add(SnapshotLifetime)
-		decisions, err := s.manualDecisions(group, now, expires)
+		sets, err := s.manualSets(group, now, expires)
 		if err != nil {
 			return err
 		}
-		envelope, err = s.writeSnapshot(node, group, keyID, key, revision, now, expires, decisions)
+		envelope, err = s.writeSnapshot(node, group, keyID, key, revision, now, expires, []protocol.Decision{}, sets)
 		if err == nil {
 			revision++
 		}

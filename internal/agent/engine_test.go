@@ -133,18 +133,18 @@ func TestAcceptPersistenceReplayAndInvalidSource(t *testing.T) {
 		t.Fatal("forged signature accepted")
 	}
 	forbidden := snapshot(t, priv, *now, 2, "10.5.6.7/32")
-	rejected, err := e.Accept(context.Background(), forbidden)
-	if err == nil || rejected.State != protocol.StateRejected || rejected.Reason != protocol.ReasonScopeMismatch {
-		t.Fatal("protected CIDR not rejected")
+	withheld, err := e.Accept(context.Background(), forbidden)
+	if err != nil || withheld.State != protocol.StatePartial || withheld.Reason != protocol.ReasonProtectedSource || e.Status().CentralDecisions != 0 {
+		t.Fatalf("protected CIDR not withheld: %+v %v", withheld, err)
 	}
-	next := snapshot(t, priv, *now, 2, "203.0.113.43/32")
+	next := snapshot(t, priv, *now, 3, "203.0.113.43/32")
 	if _, err := e.Accept(context.Background(), next); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.Accept(context.Background(), valid); err == nil {
 		t.Fatal("rollback/replay accepted")
 	}
-	if store.state.Revision != 2 || store.saves != 2 || !reflect.DeepEqual(*store.state.Signed, next) {
+	if store.state.Revision != 3 || store.saves != 3 || !reflect.DeepEqual(*store.state.Signed, next) {
 		t.Fatal("invalid message replaced last good signed state")
 	}
 }

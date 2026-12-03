@@ -29,7 +29,9 @@ Proof levels: `unverified_network_log`, `established_connection` (TCP only), `ap
 
 A snapshot is a complete desired-state replacement for its **explicit audience**, not an imperative command. It contains `schema`, strictly increasing `revision`, `issued_at`, `expires_at`, `audience` (`service_group`, optional `node_id`), an explicit `decisions` array, and `key_id`. Every decision has `id`, `source`, `action`, `service`, `transport`, `destination_ports`, `expires_at` and `reason_code`.
 
-Only `drop` with a **canonical single IPv4 `/32` source**, scoped service and 1–16 explicit sorted unique destination ports is defined for v1. Broad CIDRs, implicit all-port/all-service drops and IPv6 enforcement are invalid. Empty `decisions: []` is valid (revocation/clear). A snapshot always expires and each decision expires no later than the snapshot. Future protocol changes require an explicit new schema version.
+Only `drop` with a **canonical IPv4 prefix of /16 to /32** (`MinPrefixBits`), scoped service and 1–16 explicit sorted unique destination ports is defined for v1. Prefixes wider than /16, implicit all-port/all-service drops and IPv6 enforcement are invalid.
+
+**Sets (#44 bulk bans).** An optional `sets` array carries many sources that share one scope, expiry and reason: each set has `id` (at most 96 bytes), `sources`, `action`, `service`, `transport`, `destination_ports`, `expires_at` and `reason_code`. `VerifySignedSnapshot` returns sets **expanded** into one decision per source, with ID `<set id>:<source>` (for example `manual-1a2b:203.0.113.7` or `manual-1a2b:198.51.100.0-24`), so every check after verification still sees and withholds single entries. Validation runs on the expansion, so duplicate sources and colliding IDs are rejected like duplicate decisions. `sets` is omitted when empty: snapshots without sets keep their exact earlier canonical bytes and test vectors. This is an additive exception to the schema-version rule below: agents older than #44 slice 2 reject a payload that contains `sets` as malformed (fail closed), so **upgrade agents before the controller** starts publishing bulk bans. Empty `decisions: []` is valid (revocation/clear). A snapshot always expires and each decision expires no later than the snapshot. Future protocol changes require an explicit new schema version.
 
 Example unsigned *authoring input*: `pkg/protocol/testdata/snapshot_unsigned.json`. This is **not** a trusted policy. Never enforce unsigned JSON.
 
@@ -61,9 +63,10 @@ The caller must supply trusted public keys provisioned **locally**, not received
 | Limit | Value |
 |---|---:|
 | Evidence JSON | 16 KiB |
-| Signed snapshot payload | 128 KiB |
-| JSON envelope | 180 KiB |
-| Decisions per snapshot | 256 |
+| Signed snapshot payload | 512 KiB |
+| JSON envelope | 704 KiB |
+| Entries per snapshot (decisions + set sources) | 10,000 |
+| Sets per snapshot | 256 |
 | Ports per decision / evidence event | 16 / 32 |
 | Maximum snapshot lifetime | 5 minutes |
 | Clock skew allowance | 30 seconds |
@@ -75,7 +78,7 @@ Operational policy must use **equal or stricter** local limits, including destin
 
 ## Acknowledgments and errors
 
-`Acknowledgement` carries schema, node, revision, state and (for rejection/error) a machine-readable reason. States: `received`, `validated`, `applied`, `rejected`, `error`. Reasons: `malformed`, `oversized`, `invalid_schema`, `invalid_evidence`, `invalid_decision`, `unknown_signer`, `invalid_signature`, `not_canonical`, `expired`, `clock_skew`, `replay`, `scope_mismatch`. State is a report and cannot be trusted without authenticated transport; the protocol package itself never claims a firewall operation succeeded.
+`Acknowledgement` carries schema, node, revision, state and (for rejection/error) a machine-readable reason. States: `received`, `validated`, `applied`, `partially_applied`, `rejected`, `error`. `partially_applied` names `protected_source` (entries withheld by a fleet or local protection) or `unsupported_source` (prefixes on a backend that only holds hosts). Reasons: `malformed`, `oversized`, `invalid_schema`, `invalid_evidence`, `invalid_decision`, `unknown_signer`, `invalid_signature`, `not_canonical`, `expired`, `clock_skew`, `replay`, `scope_mismatch`. State is a report and cannot be trusted without authenticated transport; the protocol package itself never claims a firewall operation succeeded.
 
 ## Validation and fixtures
 

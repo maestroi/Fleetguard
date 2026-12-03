@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"strings"
@@ -82,7 +83,11 @@ func TestMetricsObserveModeCountsOutcomesWithoutLeakingIdentifiers(t *testing.T)
 	forged := valid
 	forged.SignatureBase64 = valid.PayloadBase64
 	_, _ = e.Accept(context.Background(), forged)
-	_, _ = e.Accept(context.Background(), snapshot(t, priv, *now, 2, "10.5.6.7/32")) // protected CIDR
+	tooMany := make([]string, 65) // over the local max_decisions of 64
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("203.0.113.%d/32", i+1)
+	}
+	_, _ = e.Accept(context.Background(), multiSnapshot(t, priv, *now, 2, tooMany...))
 
 	body, got := scrape(t, c)
 	expect(t, got, map[string]float64{

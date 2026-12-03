@@ -52,7 +52,12 @@ func TestSignedLocalProtectionAndScope(t *testing.T) {
 		}
 	}
 	check(s, "")
-	for _, ip := range []string{"10.3.4.5/32", "100.100.100.1/32", "100.80.4.7/32", "198.51.100.2/32"} {
+	prefix := s
+	prefix.Decisions = append([]protocol.Decision(nil), s.Decisions...)
+	prefix.Decisions[0].Source = "203.0.113.0/24"
+	check(prefix, "")
+	// A prefix containing a protected host, or a reserved range, overlaps it.
+	for _, ip := range []string{"10.3.4.5/32", "100.100.100.1/32", "100.80.4.7/32", "198.51.100.2/32", "198.51.0.0/16", "100.100.0.0/16", "127.0.0.0/16", "169.254.1.1/32"} {
 		modified := s
 		modified.Decisions = append([]protocol.Decision(nil), s.Decisions...)
 		modified.Decisions[0].Source = ip
@@ -88,7 +93,7 @@ func TestUnsafeBackendAndInterfaceFailClosed(t *testing.T) {
 		{"observe", "observe_only", func(p *Policy, r *Runtime) { p.Mode = "observe" }},
 		{"disabled", "emergency_disabled", func(p *Policy, r *Runtime) { r.Disabled = true }},
 		{"simulated", "unverified_backend", func(p *Policy, r *Runtime) { r.Capabilities.Simulated = true }},
-		{"unknown", "unverified_backend", func(p *Policy, r *Runtime) { r.BackendName = "nftables" }},
+		{"unknown", "unverified_backend", func(p *Policy, r *Runtime) { r.BackendName = "iptables" }},
 		{"unverified", "unverified_backend", func(p *Policy, r *Runtime) { r.Verified = false }},
 		{"no-scoping", "unverified_backend", func(p *Policy, r *Runtime) { r.Capabilities.ScopedPorts = false }},
 		{"missing tailscale", "management_interface_unverified", func(p *Policy, r *Runtime) {

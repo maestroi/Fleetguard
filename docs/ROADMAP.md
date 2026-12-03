@@ -16,7 +16,7 @@ prevention, observability.
 | 1 | Stabilize PR #46 / CI | #46 | P0 | done |
 | 2 | Fleet-wide never-ban protection | #41 | P0 | merged; lab test pending |
 | 3 | Agent watchdog + independent TTL recovery | #47 | P0 | next |
-| 4 | Manual bulk fleet-wide ban/unban | #44 | P0 | slice 1 (CLI, /32, ≤256 per group) in progress; bulk + prefixes next |
+| 4 | Manual bulk fleet-wide ban/unban | #44 | P0 | slice 2 (bulk sets, prefixes, nftables backend) lab-verified; 1,000-node convergence waits on #16 |
 | 5 | 1,000+ agent scale testing | #16 (raised to P0) | P0 | not started |
 | 6 | Policy distribution from benchmark results | (from #16) | P0 | blocked on 5 |
 | 7 | Fleet inventory and targeting | new issue needed | P1 | not started |

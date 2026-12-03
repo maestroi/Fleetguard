@@ -5,15 +5,22 @@ package protocol
 
 import (
 	"fmt"
+	"net/netip"
+	"strconv"
 	"time"
 )
 
 const (
-	SchemaVersion       = 1
-	MaxEventBytes       = 16 << 10
-	MaxSnapshotBytes    = 128 << 10
-	MaxEnvelopeBytes    = 180 << 10
-	MaxDecisions        = 256
+	SchemaVersion    = 1
+	MaxEventBytes    = 16 << 10
+	MaxSnapshotBytes = 512 << 10
+	MaxEnvelopeBytes = 704 << 10 // base64 of MaxSnapshotBytes plus envelope
+	// MaxDecisions bounds a snapshot's entries after sets are expanded: one
+	// per Decision plus one per set source (#44: 10,000 bans per group).
+	MaxDecisions = 10_000
+	MaxSets      = 256
+	// MinPrefixBits is the widest source prefix a decision may drop.
+	MinPrefixBits       = 16
 	MaxPortsPerDecision = 16
 	MaxPortsPerEvent    = 32
 	MaxSnapshotTTL      = 5 * time.Minute
@@ -75,7 +82,22 @@ const ActionDrop Action = "drop"
 // permitted; unknown fields fail the canonical verification check.
 type Decision struct {
 	ID               string    `json:"id"`
-	Source           string    `json:"source"` // canonical IPv4 host /32 only in v1
+	Source           string    `json:"source"` // canonical IPv4 prefix, /16-/32
+	Action           Action    `json:"action"`
+	Service          string    `json:"service"`
+	Transport        Transport `json:"transport"`
+	DestinationPorts []uint16  `json:"destination_ports"`
+	ExpiresAt        time.Time `json:"expires_at"`
+	ReasonCode       string    `json:"reason_code"`
+}
+
+// DecisionSet is the compact wire form of many decisions that share one
+// scope, expiry and reason (#44 bulk bans). Verification expands it into one
+// Decision per source, with ID "<set id>:<source>", so every consumer still
+// checks and withholds entries one at a time.
+type DecisionSet struct {
+	ID               string    `json:"id"`
+	Sources          []string  `json:"sources"`
 	Action           Action    `json:"action"`
 	Service          string    `json:"service"`
 	Transport        Transport `json:"transport"`
@@ -91,7 +113,45 @@ type Snapshot struct {
 	ExpiresAt time.Time  `json:"expires_at"`
 	Audience  Audience   `json:"audience"`
 	Decisions []Decision `json:"decisions"`
-	KeyID     string     `json:"key_id"`
+	// Sets is omitted when empty, so snapshots without sets keep the exact
+	// slice-1 canonical bytes. Agents older than #44 slice 2 reject sets.
+	Sets  []DecisionSet `json:"sets,omitempty"`
+	KeyID string        `json:"key_id"`
+}
+
+// SetEntryID names the decision a set expands to for one source.
+func SetEntryID(setID string, source netip.Prefix) string {
+	if source.Bits() == 32 {
+		return setID + ":" + source.Addr().String()
+	}
+	return setID + ":" + source.Addr().String() + "-" + strconv.Itoa(source.Bits())
+}
+
+// expand returns the snapshot with every set flattened into Decisions.
+// Callers validate the set fields first; sources that fail to parse are
+// kept verbatim so decision validation rejects them.
+func (s Snapshot) expand() Snapshot {
+	if len(s.Sets) == 0 {
+		return s
+	}
+	n := len(s.Decisions)
+	for _, set := range s.Sets {
+		n += len(set.Sources)
+	}
+	out := make([]Decision, 0, n)
+	out = append(out, s.Decisions...)
+	for _, set := range s.Sets {
+		for _, raw := range set.Sources {
+			id := set.ID + ":" + raw
+			if p, err := netip.ParsePrefix(raw); err == nil {
+				id = SetEntryID(set.ID, p)
+			}
+			out = append(out, Decision{ID: id, Source: raw, Action: set.Action, Service: set.Service, Transport: set.Transport,
+				DestinationPorts: set.DestinationPorts, ExpiresAt: set.ExpiresAt, ReasonCode: set.ReasonCode})
+		}
+	}
+	s.Decisions, s.Sets = out, nil
+	return s
 }
 
 // SignedSnapshot retains exact signed bytes in base64: never reconstruct a
@@ -131,6 +191,9 @@ const (
 	ReasonScopeMismatch    ReasonCode = "scope_mismatch"
 	ReasonProtectedSource  ReasonCode = "protected_source"
 	ReasonProtectionStale  ReasonCode = "protection_stale"
+	// ReasonUnsupportedSource marks entries the local backend cannot
+	// enforce (prefixes on the firewalld hash:ip backend); withheld per entry.
+	ReasonUnsupportedSource ReasonCode = "unsupported_source"
 )
 
 type Acknowledgement struct {

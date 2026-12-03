@@ -275,6 +275,9 @@ func (b *Backend) desiredEntries(decisions []protocol.Decision) (map[string]map[
 		if err != nil {
 			return nil, err
 		}
+		if prefix.Bits() != 32 { // hash:ip sets hold hosts; the agent withholds prefixes first
+			return nil, fmt.Errorf("%w: prefix %s needs the nftables backend", ErrUnsupported, d.Source)
+		}
 		ip := prefix.Addr().String()
 		for _, port := range d.DestinationPorts {
 			name := SetName(b.options.Zone, b.options.Audience, Binding{Service: d.Service, Transport: d.Transport, Port: port})

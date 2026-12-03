@@ -27,7 +27,7 @@ The output JSON reports that A's events were delivered while B was partitioned, 
 | Component | What it does | Explicit limits |
 |---|---|---|
 | `internal/firewall.Backend` | Narrow capabilities/reconcile/inspect/remove-owned contract | Only structured `protocol.Decision`, no shell/command or raw firewall access |
-| `internal/firewall/mock` | Owns an in-memory set of validated service/transport/port-scoped IPv4 `/32` decisions; lazy expiration | Maximum 256 entries; maximum 5-minute remaining TTL; returns `simulated: true`; no real firewall operations |
+| `internal/firewall/mock` | Owns an in-memory set of validated service/transport/port-scoped IPv4 `/32` decisions; lazy expiration | Maximum 10,000 entries; maximum 5-minute remaining TTL; returns `simulated: true`; no real firewall operations |
 | `internal/sensor/synthetic` | Reads and validates per-node fixture events via protocol v1; injected clock and rate window | 128 KiB fixture, 128 events, 16 events per batch, 32 events per one-second virtual window; stale or impersonating events rejected |
 | `internal/lab` | Holds up to 16 distinct fixture-backed node identities; toggles synthetic partitions and keeps bounded audit history | Maximum 2,048 delivered events; no sockets, TLS or host networking |
 

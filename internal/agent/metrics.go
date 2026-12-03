@@ -54,6 +54,10 @@ var (
 	descSensorJournal  = desc("sensor_journal_failures_total", "Journal reader failures.")
 	descSensorSources  = desc("sensor_active_sources", "Sources tracked in the current window.")
 
+	descWithheld      = desc("withheld_decisions", "Central entries withheld one at a time on the last reconcile, by bounded reason.", "reason")
+	descEntryRejected = desc("entries_rejected_total", "Snapshot entries refused one at a time at acceptance, by bounded reason.", "reason")
+	descApplyLag      = desc("policy_apply_lag_seconds", "Seconds from the controller signing the applied revision to its first successful reconcile.")
+
 	descWatchdog     = desc("watchdog_enabled", "1 if systemd WatchdogSec supervises this agent (pings only after successful reconcile).")
 	descWatchdogPing = desc("watchdog_last_ping_timestamp_seconds", "UNIX time of the last WATCHDOG=1 sent after a successful reconcile.")
 
@@ -119,6 +123,13 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	gauge(descLastError, b(st.LastError != ""))
 	counter(descReconcileErrs, st.ReconcileErrors)
 	ts(descLastReconcile, st.LastReconcile)
+	gauge(descWithheld, float64(st.LocalWithheld), "local_protected")
+	gauge(descWithheld, float64(st.UnsupportedWithheld), "unsupported_source")
+	counter(descEntryRejected, st.RejectedLocalProtected, "local_protected")
+	counter(descEntryRejected, st.RejectedUnsupported, "unsupported_source")
+	if st.LastAppliedRevision > 0 {
+		gauge(descApplyLag, st.ApplyLagSeconds)
+	}
 	gauge(descWatchdog, b(c.watchdog != nil))
 	ts(descWatchdogPing, c.watchdog.lastPingTime())
 

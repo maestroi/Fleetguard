@@ -345,9 +345,10 @@ func TestNameDomainSeparation(t *testing.T) {
 }
 
 func BenchmarkReconcile(b *testing.B) {
-	for _, n := range []int{1, 100, 10000} {
+	for _, n := range []int{1, 100, protocol.MaxDecisions, protocol.MaxDecisions + 1} {
 		b.Run(fmt.Sprintf("decisions_%d", n), func(b *testing.B) {
 			fw, _, now := fixture(b)
+			fw.options.Policy.MaxDecisions = protocol.MaxDecisions
 			input := make([]protocol.Decision, n)
 			for i := range input {
 				input[i] = decision(i, *now, 443)

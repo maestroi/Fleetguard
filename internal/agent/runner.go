@@ -14,6 +14,7 @@ import (
 	"github.com/maestroi/Fleetguard/internal/firewall"
 	"github.com/maestroi/Fleetguard/internal/firewall/firewalld"
 	"github.com/maestroi/Fleetguard/internal/firewall/mock"
+	"github.com/maestroi/Fleetguard/internal/firewall/nftables"
 	"github.com/maestroi/Fleetguard/internal/metrics"
 	"github.com/maestroi/Fleetguard/internal/safety"
 	"github.com/maestroi/Fleetguard/internal/sdnotify"
@@ -126,8 +127,16 @@ func PollDelay(base time.Duration, failures int, jitter func(int64) int64) time.
 	return d
 }
 func BuildRealBackend(c RuntimeConfig, policy safety.Policy) (firewall.Backend, func() error, error) {
-	if c.Mode != "enforce" || c.FirewallBackend != "firewalld" || !c.HostINPUTVerified || c.LabConfirm != labAcknowledgement {
-		return nil, nil, errors.New("explicit isolated-lab firewalld opt-in required")
+	if c.Mode != "enforce" || !c.HostINPUTVerified || c.LabConfirm != labAcknowledgement {
+		return nil, nil, errors.New("explicit isolated-lab enforcement opt-in required")
+	}
+	if c.FirewallBackend == "nftables" {
+		b, err := nftables.New(nftables.Options{Audience: protocol.Audience{NodeID: c.NodeID, ServiceGroup: c.ServiceGroup},
+			Policy: policy, HostINPUTVerified: c.HostINPUTVerified})
+		return b, func() error { return nil }, err
+	}
+	if c.FirewallBackend != "firewalld" {
+		return nil, nil, fmt.Errorf("unknown firewall backend %q", c.FirewallBackend)
 	}
 	bus, err := firewalld.ConnectSystemBus()
 	if err != nil {

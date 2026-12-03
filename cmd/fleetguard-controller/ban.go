@@ -25,7 +25,15 @@ import (
 // maxBanInput bounds one request; the store still caps active bans per group.
 const maxBanInput = 10_000
 
-var cgnat = netip.MustParsePrefix("100.64.0.0/10") // Tailscale and carrier NAT
+// nonPublic ranges are never banned: "this network", CGNAT/Tailscale,
+// loopback, link-local, multicast and reserved (including broadcast).
+var nonPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("224.0.0.0/4"), netip.MustParsePrefix("240.0.0.0/4"),
+}
+
+// rfc1918 is admitted only with -allow-private (labs).
+var rfc1918 = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16")}
 
 // runBan handles `ban`, `unban` and `bans` as local operator commands, like
 // never-ban. Entries are IPs, @file or @- (stdin); one entry per line in files.
@@ -39,6 +47,7 @@ func runBan(command string, args []string, stdin io.Reader, out io.Writer) error
 	ttl := flags.Duration("ttl", time.Hour, "ban lifetime, 1m-24h (ban only)")
 	reason := flags.String("reason", "", "operator reason, audited (ban/unban)")
 	allowPrivate := flags.Bool("allow-private", false, "accept RFC 1918 sources (lab only)")
+	allowPrefix := flags.Bool("allow-prefix", false, fmt.Sprintf("accept IPv4 prefixes /%d-/31 (agents need the nftables backend)", protocol.MinPrefixBits))
 	all := flags.Bool("all", false, "unban every active ban in the group")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -87,7 +96,10 @@ func runBan(command string, args []string, stdin io.Reader, out io.Writer) error
 	if listener, err := netip.ParseAddrPort(cfg.Listen); err == nil {
 		controller = listener.Addr()
 	}
-	sources, rejected := parseSources(entries, *allowPrivate, controller)
+	// Unbanning can never block anyone, so it takes any entry that could
+	// have been banned, whatever -allow-private/-allow-prefix say.
+	unban := command == "unban"
+	sources, rejected := parseSources(entries, *allowPrivate || unban, *allowPrefix || unban, controller)
 	actor := "uid:" + strconv.Itoa(os.Getuid())
 	db, err := store.Open(cfg.DatabaseFile)
 	if err != nil {
@@ -190,15 +202,24 @@ func readEntries(args []string, stdin io.Reader) ([]string, error) {
 	return out, nil
 }
 
-// parseSources accepts public IPv4 hosts (bare or /32) and rejects every
-// other entry individually with a reason. Prefixes and ranges come with the
-// hash:net backend (#44 follow-up).
 func isAddr(s string) bool {
 	_, err := netip.ParseAddr(strings.TrimSpace(s))
 	return err == nil
 }
 
-func parseSources(entries []string, allowPrivate bool, controller netip.Addr) ([]netip.Prefix, map[string]string) {
+func overlapsAny(p netip.Prefix, list []netip.Prefix) bool {
+	for _, q := range list {
+		if p.Overlaps(q) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseSources accepts public IPv4 hosts (bare or /32) and, with
+// allowPrefix, canonical prefixes of protocol.MinPrefixBits or longer. Every
+// other entry is rejected individually with a reason.
+func parseSources(entries []string, allowPrivate, allowPrefix bool, controller netip.Addr) ([]netip.Prefix, map[string]string) {
 	var out []netip.Prefix
 	rejected := map[string]string{}
 	seen := map[netip.Prefix]bool{}
@@ -207,37 +228,36 @@ func parseSources(entries []string, allowPrivate bool, controller netip.Addr) ([
 			rejected[e] = "range_unsupported"
 			continue
 		}
-		var addr netip.Addr
-		if p, err := netip.ParsePrefix(e); err == nil {
-			if p.Bits() != p.Addr().BitLen() {
-				rejected[e] = "prefix_unsupported"
-				continue
-			}
-			addr = p.Addr()
+		var p netip.Prefix
+		if parsed, err := netip.ParsePrefix(e); err == nil {
+			p = parsed
 		} else if a, err := netip.ParseAddr(e); err == nil {
-			addr = a
+			p = netip.PrefixFrom(a, a.BitLen())
 		} else {
 			rejected[e] = "not_an_ip"
 			continue
 		}
-		addr = addr.Unmap()
+		if p.Addr().Is4In6() {
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		}
 		switch {
-		case !addr.Is4():
+		case !p.Addr().Is4():
 			rejected[e] = "ipv6_unsupported"
-			continue
-		case addr == controller.Unmap():
+		case p.Bits() < 32 && !allowPrefix:
+			rejected[e] = "prefix_unsupported"
+		case p.Bits() < protocol.MinPrefixBits:
+			rejected[e] = "prefix_too_broad"
+		case p != p.Masked():
+			rejected[e] = "prefix_not_canonical" // 203.0.113.7/24: ambiguous intent
+		case controller.IsValid() && p.Contains(controller.Unmap()):
 			rejected[e] = "controller_address"
-			continue
-		}
-		if !addr.IsGlobalUnicast() || addr.IsLinkLocalUnicast() || addr == netip.AddrFrom4([4]byte{255, 255, 255, 255}) || cgnat.Contains(addr) ||
-			(addr.IsPrivate() && !allowPrivate) {
+		case overlapsAny(p, nonPublic) || (!allowPrivate && overlapsAny(p, rfc1918)):
 			rejected[e] = "non_public"
-			continue
-		}
-		p := netip.PrefixFrom(addr, 32)
-		if !seen[p] {
-			seen[p] = true
-			out = append(out, p)
+		default:
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
 		}
 	}
 	return out, rejected

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,6 +181,66 @@ func TestEverySignedByteIsAuthenticated(t *testing.T) {
 	assertCode(t, err, ReasonInvalidSignature)
 }
 
+// testSet returns a set of n distinct public /32 sources sharing the
+// fixture decision's scope.
+func testSet(s *Snapshot, n int) DecisionSet {
+	d := s.Decisions[0]
+	set := DecisionSet{ID: "manual-set", Action: d.Action, Service: d.Service, Transport: d.Transport,
+		DestinationPorts: d.DestinationPorts, ExpiresAt: d.ExpiresAt, ReasonCode: d.ReasonCode, Sources: make([]string, n)}
+	for i := range n {
+		set.Sources[i] = netip.AddrFrom4([4]byte{198, 18 + byte(i>>16), byte(i >> 8), byte(i)}).String() + "/32"
+	}
+	return set
+}
+
+// TestBulkSetSignsWithinBounds is the #44 bound: 5,000 bans in one set sign,
+// verify and expand to per-entry decisions within the envelope limit.
+func TestBulkSetSignsWithinBounds(t *testing.T) {
+	s, err := ParseSnapshot(fixture(t, "snapshot_unsigned.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := testSet(&s, 5000)
+	set.Sources[1] = "203.0.113.0/24"
+	s.Sets = []DecisionSet{set}
+	signed, err := SignSnapshot(s, testKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wire) > MaxEnvelopeBytes/2 {
+		t.Fatalf("5,000-entry envelope is %d bytes; want at most half of %d", len(wire), MaxEnvelopeBytes)
+	}
+	decoded, err := DecodeSignedSnapshot(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := verify(decoded, fixedNow, 6, expectedAudience, keys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Sets != nil || len(got.Decisions) != len(s.Decisions)+5000 {
+		t.Fatalf("expanded to %d decisions, sets=%v", len(got.Decisions), got.Sets != nil)
+	}
+	entry := got.Decisions[len(s.Decisions)+1]
+	if entry.ID != "manual-set:203.0.113.0-24" || entry.Source != "203.0.113.0/24" || entry.Service != set.Service {
+		t.Fatalf("unexpected expanded entry %+v", entry)
+	}
+	// 10,000 sources of the longest form still fit the snapshot limit.
+	set = testSet(&s, MaxDecisions-len(s.Decisions))
+	for i := range set.Sources {
+		set.Sources[i] = netip.AddrFrom4([4]byte{198, 118, 100 + byte(i/100), 100 + byte(i%100)}).String() + "/32"
+	}
+	set.ID = strings.Repeat("m", 96)
+	s.Sets = []DecisionSet{set}
+	if _, err := SignSnapshot(s, testKey()); err != nil {
+		t.Fatalf("maximum set: %v", err)
+	}
+}
+
 func TestSnapshotValidation(t *testing.T) {
 	fixtureSnapshot, err := ParseSnapshot(fixture(t, "snapshot_unsigned.json"))
 	if err != nil {
@@ -200,7 +261,15 @@ func TestSnapshotValidation(t *testing.T) {
 		{"bad_cidr", func(s *Snapshot) { s.Decisions[0].Source = "0.0.0.0/0" }},
 		{"ipv6_ban_unsupported", func(s *Snapshot) { s.Decisions[0].Source = "2001:db8::1/128" }},
 		{"noncanonical_ip", func(s *Snapshot) { s.Decisions[0].Source = "203.0.113.042/32" }},
-		{"broad_prefix", func(s *Snapshot) { s.Decisions[0].Source = "203.0.113.0/24" }},
+		{"broad_prefix", func(s *Snapshot) { s.Decisions[0].Source = "203.0.0.0/15" }},
+		{"unmasked_prefix", func(s *Snapshot) { s.Decisions[0].Source = "203.0.113.7/24" }},
+		{"multicast_prefix", func(s *Snapshot) { s.Decisions[0].Source = "224.1.0.0/16" }},
+		{"set_without_sources", func(s *Snapshot) { s.Sets = []DecisionSet{testSet(s, 0)} }},
+		{"set_bad_source", func(s *Snapshot) { set := testSet(s, 1); set.Sources[0] = "10.0.0.0/8"; s.Sets = []DecisionSet{set} }},
+		{"set_duplicate_source", func(s *Snapshot) { set := testSet(s, 2); set.Sources[1] = set.Sources[0]; s.Sets = []DecisionSet{set} }},
+		{"set_id_collides", func(s *Snapshot) { a, b := testSet(s, 1), testSet(s, 1); s.Sets = []DecisionSet{a, b} }},
+		{"set_too_many", func(s *Snapshot) { s.Sets = []DecisionSet{testSet(s, MaxDecisions)} }},
+		{"set_long_id", func(s *Snapshot) { set := testSet(s, 1); set.ID = strings.Repeat("a", 97); s.Sets = []DecisionSet{set} }},
 		{"empty_ports", func(s *Snapshot) { s.Decisions[0].DestinationPorts = nil }},
 		{"duplicate_ports", func(s *Snapshot) { s.Decisions[0].DestinationPorts = []uint16{80, 80} }},
 		{"unordered_ports", func(s *Snapshot) { s.Decisions[0].DestinationPorts = []uint16{8899, 443} }},

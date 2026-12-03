@@ -171,8 +171,24 @@ func ValidateSnapshot(s Snapshot) error {
 	if s.IssuedAt.IsZero() || s.ExpiresAt.IsZero() || !s.ExpiresAt.After(s.IssuedAt) || s.ExpiresAt.Sub(s.IssuedAt) > MaxSnapshotTTL {
 		return fail(ReasonInvalidDecision, "snapshot lifetime out of bounds")
 	}
-	if s.Decisions == nil || len(s.Decisions) > MaxDecisions {
+	if s.Decisions == nil || len(s.Decisions) > MaxDecisions || len(s.Sets) > MaxSets {
 		return fail(ReasonInvalidDecision, "decisions missing or too numerous")
+	}
+	if len(s.Sets) > 0 {
+		total := len(s.Decisions)
+		for _, set := range s.Sets {
+			// The ID leaves room for ":<source>" inside the 128-byte identifier.
+			if !validID(set.ID) || len(set.ID) > 96 || len(set.Sources) == 0 {
+				return fail(ReasonInvalidDecision, "set needs an ID of at most 96 bytes and sources")
+			}
+			total += len(set.Sources)
+			if total > MaxDecisions {
+				return fail(ReasonInvalidDecision, "decisions missing or too numerous")
+			}
+		}
+		// Expanded entries get the same checks, including unique IDs, so a
+		// duplicate source in a set is rejected like a duplicate decision.
+		return ValidateSnapshot(s.expand())
 	}
 	seen := make(map[string]struct{}, len(s.Decisions))
 	for _, d := range s.Decisions {
@@ -186,15 +202,22 @@ func ValidateSnapshot(s Snapshot) error {
 		if d.Action != ActionDrop || (d.Transport != TransportTCP && d.Transport != TransportUDP) || !validatePorts(d.DestinationPorts, MaxPortsPerDecision) {
 			return fail(ReasonInvalidDecision, "unsupported action, transport, or ports")
 		}
-		source, err := netip.ParsePrefix(d.Source)
-		if err != nil || !source.IsValid() || !source.Addr().Is4() || source.Bits() != 32 || source.Masked() != source || source.Addr().IsUnspecified() || source.Addr().IsMulticast() || source.String() != d.Source {
-			return fail(ReasonInvalidDecision, "only canonical IPv4 /32 host sources are supported")
+		if !ValidSource(d.Source) {
+			return fail(ReasonInvalidDecision, "only canonical IPv4 /16-/32 sources are supported")
 		}
 		if !d.ExpiresAt.After(s.IssuedAt) || d.ExpiresAt.After(s.ExpiresAt) {
 			return fail(ReasonInvalidDecision, "decision expiry outside snapshot lifetime")
 		}
 	}
 	return nil
+}
+
+// ValidSource reports whether raw is a canonical IPv4 prefix of
+// MinPrefixBits-32 bits that is not unspecified or multicast.
+func ValidSource(raw string) bool {
+	source, err := netip.ParsePrefix(raw)
+	return err == nil && source.IsValid() && source.Addr().Is4() && source.Bits() >= MinPrefixBits && source.Masked() == source &&
+		!source.Addr().IsUnspecified() && !source.Addr().IsMulticast() && source.String() == raw
 }
 
 // ParseSnapshot provides a strict decoder for *unsigned* fixture/authoring data.
@@ -218,8 +241,8 @@ func ValidateAcknowledgement(a Acknowledgement) error {
 		return fail(ReasonInvalidDecision, "unknown acknowledgement state")
 	}
 	if a.State == StatePartial {
-		if a.Reason != ReasonProtectedSource {
-			return fail(ReasonInvalidDecision, "partial acknowledgement must name protected_source")
+		if a.Reason != ReasonProtectedSource && a.Reason != ReasonUnsupportedSource {
+			return fail(ReasonInvalidDecision, "partial acknowledgement must name protected_source or unsupported_source")
 		}
 	} else if a.State == StateRejected || a.State == StateError {
 		if !slices.Contains([]ReasonCode{ReasonMalformed, ReasonOversized, ReasonInvalidSchema, ReasonInvalidEvidence, ReasonInvalidDecision, ReasonUnknownSigner, ReasonInvalidSignature, ReasonNotCanonical, ReasonExpired, ReasonClockSkew, ReasonReplay, ReasonScopeMismatch, ReasonProtectedSource, ReasonProtectionStale}, a.Reason) {

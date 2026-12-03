@@ -145,6 +145,15 @@ func TestConfigStrictModes(t *testing.T) {
 	if err := invalid.Validate(); err == nil {
 		t.Fatal("enforcement without lab attestation allowed")
 	}
+	nft := valid
+	nft.Mode, nft.FirewallBackend, nft.HostINPUTVerified, nft.LabConfirm = "enforce", "nftables", true, labAcknowledgement
+	if err := nft.Validate(); err != nil {
+		t.Fatalf("nftables enforcement: %v", err)
+	}
+	nft.Zone = "public"
+	if err := nft.Validate(); err == nil {
+		t.Fatal("nftables accepted a firewalld zone")
+	}
 	invalid = valid
 	invalid.ControllerURL = "http://127.0.0.1:9443"
 	if err := invalid.Validate(); err == nil {

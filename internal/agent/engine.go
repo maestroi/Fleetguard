@@ -90,6 +90,15 @@ type Status struct {
 	RejectedProtectionStale   uint64    `json:"rejected_protection_stale"`
 	ProtectionRemovals        uint64    `json:"protection_removals"`
 	ProtectionCleanupFailures uint64    `json:"protection_cleanup_failures"`
+
+	// Per-entry local withholding (#44): entries overlapping a local
+	// protection, or prefixes the backend cannot enforce, are dropped one at
+	// a time while the rest of the snapshot applies.
+	LocalWithheld          int     `json:"local_withheld"`
+	UnsupportedWithheld    int     `json:"unsupported_withheld"`
+	RejectedLocalProtected uint64  `json:"rejected_local_protected"`
+	RejectedUnsupported    uint64  `json:"rejected_unsupported"`
+	ApplyLagSeconds        float64 `json:"apply_lag_seconds"` // snapshot signing to first successful reconcile
 }
 
 const (
@@ -125,8 +134,8 @@ func NewEngine(o EngineOptions) (*Engine, error) {
 	if o.Mode != "observe" && o.Mode != "enforce" {
 		return nil, errors.New("agent: explicit mode required")
 	}
-	if o.Mode == "enforce" && (o.Policy.Mode != "enforce" || o.BackendName != "firewalld" || !o.HostINPUTVerified || o.EmergencyDisabled == nil) {
-		return nil, errors.New("agent: enforcement requires locally verified firewalld, enforce policy and emergency latch")
+	if o.Mode == "enforce" && (o.Policy.Mode != "enforce" || (o.BackendName != "firewalld" && o.BackendName != "nftables") || !o.HostINPUTVerified || o.EmergencyDisabled == nil) {
+		return nil, errors.New("agent: enforcement requires a locally verified firewalld or nftables backend, enforce policy and emergency latch")
 	}
 	if o.Mode == "observe" && o.BackendName != "simulated" {
 		return nil, errors.New("agent: observe mode requires simulated backend")
@@ -171,9 +180,8 @@ func NewEngine(o EngineOptions) (*Engine, error) {
 		return nil, errors.New("persisted watermark disagrees with signed revision")
 	}
 	if snap.ExpiresAt.After(now) && state.AcceptedAt.Add(o.MaxOfflineAge).After(now) {
-		live := prune(snap.Decisions, now)
 		candidate := snap
-		candidate.Decisions = live
+		candidate.Decisions, _, _ = e.withholdLocal(prune(snap.Decisions, now), e.localProtections())
 		if err := o.Policy.CheckCandidate(candidate, o.Audience, now, o.ManagementPrefixLookup); err != nil {
 			return nil, fmt.Errorf("restored desired state violates local safety: %w", err)
 		}
@@ -251,7 +259,12 @@ func (e *Engine) Accept(ctx context.Context, envelope protocol.SignedSnapshot) (
 		e.status.RejectedProtectionStale++
 		return ack(e.options, signed.Revision, protocol.StateRejected, protocol.ReasonProtectionStale), err
 	}
-	if err := e.options.Policy.CheckCandidate(signed, e.options.Audience, now, e.options.ManagementPrefixLookup); err != nil {
+	// Locally protected or unsupported entries are withheld one at a time;
+	// the remaining entries still face the whole-snapshot checks below.
+	candidate := signed
+	var localProtected, unsupported int
+	candidate.Decisions, localProtected, unsupported = e.withholdLocal(signed.Decisions, e.localProtections())
+	if err := e.options.Policy.CheckCandidate(candidate, e.options.Audience, now, e.options.ManagementPrefixLookup); err != nil {
 		e.setError(err)
 		e.status.RejectedScopes++
 		return ack(e.options, signed.Revision, protocol.StateRejected, protocol.ReasonScopeMismatch), err
@@ -276,7 +289,7 @@ func (e *Engine) Accept(ctx context.Context, envelope protocol.SignedSnapshot) (
 		runtime.BackendName = e.options.BackendName
 		runtime.Verified = e.options.HostINPUTVerified
 		runtime.Capabilities = capabilities
-		if err := e.options.Policy.Authorize(signed, e.options.Audience, now, runtime); err != nil {
+		if err := e.options.Policy.Authorize(candidate, e.options.Audience, now, runtime); err != nil {
 			e.setError(err)
 			e.status.RejectedScopes++
 			return ack(e.options, signed.Revision, protocol.StateRejected, protocol.ReasonScopeMismatch), err
@@ -289,6 +302,8 @@ func (e *Engine) Accept(ctx context.Context, envelope protocol.SignedSnapshot) (
 	}
 	e.persisted = next
 	e.snapshot = &signed
+	e.status.RejectedLocalProtected += uint64(localProtected)
+	e.status.RejectedUnsupported += uint64(unsupported)
 	for _, d := range signed.Decisions {
 		if e.protected(d) {
 			e.countProtectedRejection(d) // withheld per entry in reconcile; rest still applies
@@ -305,8 +320,11 @@ func (e *Engine) Accept(ctx context.Context, envelope protocol.SignedSnapshot) (
 	return e.appliedAck(), nil
 }
 func (e *Engine) appliedAck() protocol.Acknowledgement {
-	if e.status.ProtectedWithheld > 0 {
+	if e.status.ProtectedWithheld > 0 || e.status.LocalWithheld > 0 {
 		return ack(e.options, e.persisted.Revision, protocol.StatePartial, protocol.ReasonProtectedSource)
+	}
+	if e.status.UnsupportedWithheld > 0 {
+		return ack(e.options, e.persisted.Revision, protocol.StatePartial, protocol.ReasonUnsupportedSource)
 	}
 	state := protocol.StateValidated
 	if e.options.Mode == "enforce" {
@@ -340,9 +358,10 @@ func (e *Engine) reconcile(ctx context.Context) error {
 	allowed := e.protectionAllowsExisting(now)
 	e.status.ProtectionFresh = e.protectionFresh(now)
 	e.status.ProtectionStale = e.options.NeverBanRequired && !e.status.ProtectionFresh
-	e.status.ProtectedWithheld = 0
+	e.status.ProtectedWithheld, e.status.LocalWithheld, e.status.UnsupportedWithheld = 0, 0, 0
 	if valid && allowed {
 		desired, e.status.ProtectedWithheld = e.withholdProtected(prune(e.snapshot.Decisions, now))
+		desired, e.status.LocalWithheld, e.status.UnsupportedWithheld = e.withholdLocal(desired, e.localProtections())
 		e.status.CentralDecisions = len(desired)
 	} else {
 		e.status.CentralDecisions = 0
@@ -447,6 +466,9 @@ func (e *Engine) reconcile(ctx context.Context) error {
 	e.status.LocallyJustified = len(e.local)
 	e.status.LastReconcile = now
 	if valid {
+		if e.status.LastAppliedRevision != e.persisted.Revision {
+			e.status.ApplyLagSeconds = now.Sub(e.snapshot.IssuedAt).Seconds()
+		}
 		e.status.LastAppliedRevision = e.persisted.Revision
 	}
 	e.setError(nil)
@@ -509,4 +531,37 @@ func (e *Engine) PendingLocalIDs() []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// localProtections indexes this host's protections. It returns nil when a
+// management interface cannot be established; the whole-snapshot checks
+// then refuse enforcement with management_interface_unverified.
+func (e *Engine) localProtections() *protocol.ProtectionIndex {
+	idx, err := e.options.Policy.Protections(e.options.ManagementPrefixLookup)
+	if err != nil {
+		return nil
+	}
+	return idx
+}
+
+// withholdLocal drops entries overlapping a local protection, and prefixes
+// when the backend only holds hosts (firewalld hash:ip sets), so one bad
+// entry in a bulk list never blocks the rest.
+func (e *Engine) withholdLocal(in []protocol.Decision, local *protocol.ProtectionIndex) (kept []protocol.Decision, protected, unsupported int) {
+	hostsOnly := e.options.BackendName == "firewalld"
+	kept = make([]protocol.Decision, 0, len(in))
+	for _, d := range in {
+		source, err := netip.ParsePrefix(d.Source)
+		switch {
+		case err != nil:
+			kept = append(kept, d) // invalid: left for validation to reject
+		case local.Overlaps(source):
+			protected++
+		case hostsOnly && source.Bits() != 32:
+			unsupported++
+		default:
+			kept = append(kept, d)
+		}
+	}
+	return kept, protected, unsupported
 }

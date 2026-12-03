@@ -86,7 +86,7 @@ func TestValidationAndAtomicity(t *testing.T) {
 		name  string
 		alter func(*protocol.Decision)
 	}{
-		{"broad_prefix", func(d *protocol.Decision) { d.Source = "203.0.113.0/24" }},
+		{"broad_prefix", func(d *protocol.Decision) { d.Source = "203.0.0.0/15" }},
 		{"any_source", func(d *protocol.Decision) { d.Source = "0.0.0.0/0" }},
 		{"wrong_action", func(d *protocol.Decision) { d.Action = "execute" }},
 		{"wrong_transport", func(d *protocol.Decision) { d.Transport = "any" }},

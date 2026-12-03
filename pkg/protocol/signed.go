@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"slices"
 	"time"
 )
 
@@ -20,8 +21,13 @@ var base64Codec = base64.RawStdEncoding.Strict()
 func canonicalPayload(s Snapshot) ([]byte, error) {
 	s.IssuedAt = s.IssuedAt.UTC()
 	s.ExpiresAt = s.ExpiresAt.UTC()
+	s.Decisions = slices.Clone(s.Decisions) // keeps [] distinct from null
 	for i := range s.Decisions {
 		s.Decisions[i].ExpiresAt = s.Decisions[i].ExpiresAt.UTC()
+	}
+	s.Sets = slices.Clone(s.Sets)
+	for i := range s.Sets {
+		s.Sets[i].ExpiresAt = s.Sets[i].ExpiresAt.UTC()
 	}
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -106,7 +112,8 @@ func DecodeSignedSnapshot(wire []byte) (SignedSnapshot, error) {
 }
 
 // VerifySignedSnapshot checks signature, strict v1 schema, timestamps, audience,
-// and monotonic revision. lastRevision MUST be persisted by the agent across
+// and monotonic revision. Sets come back expanded into Decisions, one per
+// source. lastRevision MUST be persisted by the agent across
 // restarts (issue #9), and expected is from local trusted configuration.
 // This does not authorize applying a decision: local allowlists and scopes are
 // a separate mandatory gate (issue #7).
@@ -158,6 +165,7 @@ func VerifySignedSnapshot(envelope SignedSnapshot, trustedKeys map[string]ed2551
 	if !s.ExpiresAt.After(now) {
 		return Snapshot{}, fail(ReasonExpired, "snapshot is expired")
 	}
+	s = s.expand()
 	// A decision must still be live at acceptance; expired entries are never
 	// silently reactivated by a still-valid enclosing snapshot.
 	for _, d := range s.Decisions {

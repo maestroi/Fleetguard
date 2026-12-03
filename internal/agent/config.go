@@ -109,8 +109,20 @@ func (c RuntimeConfig) Validate() error {
 			return errors.New("observe mode must use simulated backend without live-firewall options")
 		}
 	} else {
-		if c.FirewallBackend != "firewalld" || !c.HostINPUTVerified || c.LabConfirm != labAcknowledgement || len(c.Bindings) == 0 || c.Zone == "" {
-			return errors.New("firewalld enforcement requires explicit disposable VM confirmation, zone, bindings and INPUT attestation")
+		if !c.HostINPUTVerified || c.LabConfirm != labAcknowledgement {
+			return errors.New("enforcement requires explicit disposable VM confirmation and INPUT attestation")
+		}
+		switch c.FirewallBackend {
+		case "firewalld":
+			if len(c.Bindings) == 0 || c.Zone == "" {
+				return errors.New("firewalld enforcement requires a zone and bindings")
+			}
+		case "nftables": // owns its table; no pre-provisioned zone or sets
+			if len(c.Bindings) != 0 || c.Zone != "" {
+				return errors.New("nftables enforcement takes no zone or bindings")
+			}
+		default:
+			return errors.New("enforcement requires firewall_backend firewalld or nftables")
 		}
 	}
 	return nil

@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"io"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/maestroi/Fleetguard/internal/controller/store"
 	"github.com/maestroi/Fleetguard/internal/metrics"
@@ -37,6 +39,15 @@ func TestControllerMetricsAreBoundedAndLeakFree(t *testing.T) {
 	bad.Service = "rpc" // not permitted for group ssh
 	request(t, c, ts.URL+"/v1/evidence?group=ssh", "POST", "lab-a", tokenA, bad)
 	request(t, c, ts.URL+"/v1/no-such-path/203.0.113.9", "GET", "lab-a", tokenA, nil)
+	ban, err := db.AddManualBans("ssh", store.BanScope{Service: "ssh", Transport: "tcp", Ports: []uint16{22}},
+		[]netip.Prefix{netip.MustParsePrefix("203.0.113.7/32")}, time.Hour, "uid:1", "INC-1", nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ban.Rejected["203.0.113.300"] = "not_an_ip"
+	if err := db.AuditManualBan("ssh", store.BanScope{Service: "ssh", Transport: "tcp", Ports: []uint16{22}}, ban, "h", "uid:1", "INC-1", time.Hour, now); err != nil {
+		t.Fatal(err)
+	}
 
 	if problems, err := testutil.GatherAndLint(s.MetricsRegistry()); err != nil || len(problems) != 0 {
 		t.Fatalf("lint: %v %+v", err, problems)
@@ -54,12 +65,14 @@ func TestControllerMetricsAreBoundedAndLeakFree(t *testing.T) {
 		`fleetguard_controller_storage_errors_total{operation="ingest"} 0`,
 		`fleetguard_controller_enforcement_enabled 0`,
 		`fleetguard_controller_registered_nodes 2`,
+		`fleetguard_controller_manual_bans_active{group="ssh"} 1`,
+		`fleetguard_controller_manual_ban_entries_rejected_total{reason="not_an_ip"} 1`,
 	} {
 		if !strings.Contains(text, want+"\n") {
 			t.Errorf("missing %s", want)
 		}
 	}
-	for _, secret := range []string{"lab-a", "203.0.113", tokenA, "event-1", `group=`} {
+	for _, secret := range []string{"lab-a", "203.0.113", tokenA, "event-1", `?group=`} {
 		if strings.Contains(text, secret) {
 			t.Fatalf("metrics leaked %q", secret)
 		}

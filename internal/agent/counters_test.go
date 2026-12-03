@@ -18,21 +18,23 @@ func TestOperatorCountersNeverClaimAppliedWhenSimulated(t *testing.T) {
 	if e.Status().InvalidSnapshots != 1 {
 		t.Fatalf("invalid signature count: %+v", e.Status())
 	}
-	rejected := snapshot(t, priv, *now, 1, "10.7.8.9/32")
-	if _, err := e.Accept(context.Background(), rejected); err == nil {
-		t.Fatal("protected CIDR was not rejected")
+	// A locally protected entry is withheld on its own, not the snapshot.
+	protected := snapshot(t, priv, *now, 1, "10.7.8.9/32")
+	if ack, err := e.Accept(context.Background(), protected); err != nil || ack.State != protocol.StatePartial || ack.Reason != protocol.ReasonProtectedSource {
+		t.Fatalf("protected CIDR not withheld per entry: %+v %v", ack, err)
 	}
-	if e.Status().RejectedScopes != 1 {
-		t.Fatalf("rejected scope count %+v", e.Status())
+	if st := e.Status(); st.RejectedLocalProtected != 1 || st.LocalWithheld != 1 || st.CentralDecisions != 0 || st.RejectedScopes != 0 {
+		t.Fatalf("withheld counts %+v", st)
 	}
+	valid = snapshot(t, priv, *now, 2, "203.0.113.42/32")
 	if _, err := e.Accept(context.Background(), valid); err != nil {
 		t.Fatal(err)
 	}
 	status := e.Status()
-	if status.LastAcceptedAt.IsZero() || status.CentralDecisions != 1 || status.Mode != "observe" || !status.Simulated || status.LastAppliedRevision != 1 {
+	if status.LastAcceptedAt.IsZero() || status.CentralDecisions != 1 || status.Mode != "observe" || !status.Simulated || status.LastAppliedRevision != 2 || status.LocalWithheld != 0 {
 		t.Fatalf("incorrect agent counters/semantics: %+v", status)
 	}
-	if status.InvalidSnapshots != 1 || status.RejectedScopes != 1 || status.ReconcileErrors != 0 {
+	if status.InvalidSnapshots != 1 || status.RejectedLocalProtected != 1 || status.ReconcileErrors != 0 {
 		t.Fatalf("counters lost: %+v", status)
 	}
 	_ = protocol.StateValidated

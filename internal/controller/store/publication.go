@@ -69,11 +69,11 @@ func (s *DB) PublishApprovedDecision(group string, nodes []string, decision prot
 				}
 			}
 			// Keep the group's manual bans in the approval snapshot.
-			decisions, err := s.manualDecisions(group, now, decision.ExpiresAt)
+			sets, err := s.manualSets(group, now, decision.ExpiresAt)
 			if err != nil {
 				return err
 			}
-			if _, err := s.writeSnapshot(node, group, keyID, key, revision, now, decision.ExpiresAt, append(decisions, decision)); err != nil {
+			if _, err := s.writeSnapshot(node, group, keyID, key, revision, now, decision.ExpiresAt, []protocol.Decision{decision}, sets); err != nil {
 				return err
 			}
 		}
@@ -83,7 +83,7 @@ func (s *DB) PublishApprovedDecision(group string, nodes []string, decision prot
 }
 
 // writeSnapshot runs inside the caller's transaction.
-func (s *DB) writeSnapshot(node, group, keyID string, key ed25519.PrivateKey, previous uint64, now, expires time.Time, decisions []protocol.Decision) (protocol.SignedSnapshot, error) {
+func (s *DB) writeSnapshot(node, group, keyID string, key ed25519.PrivateKey, previous uint64, now, expires time.Time, decisions []protocol.Decision, sets []protocol.DecisionSet) (protocol.SignedSnapshot, error) {
 	if previous == ^uint64(0) {
 		return protocol.SignedSnapshot{}, errors.New("snapshot revision overflow")
 	}
@@ -91,7 +91,7 @@ func (s *DB) writeSnapshot(node, group, keyID string, key ed25519.PrivateKey, pr
 		Schema: protocol.SchemaVersion, Revision: previous + 1,
 		IssuedAt: now.UTC(), ExpiresAt: expires.UTC(),
 		Audience:  protocol.Audience{ServiceGroup: group, NodeID: node},
-		Decisions: decisions, KeyID: keyID,
+		Decisions: decisions, Sets: sets, KeyID: keyID,
 	}
 	envelope, err := protocol.SignSnapshot(snap, key)
 	if err != nil {
